@@ -206,6 +206,46 @@ class Overview
     }
 
     /**
+     * The grants the server had confirmed whose key the last inspection, made after that, did not find in the
+     * account: somebody took it out on the server, or the file was replaced. By ID of the grant.
+     *
+     * @param  Collection<int, Server>  $servers
+     * @return array<int, true>
+     */
+    public static function missing(Collection $servers): array
+    {
+        $ids = $servers->pluck('id')->all();
+        $inspections = Inspection::query()->whereIn('server_id', $ids)->get()->keyBy('server_id');
+
+        if ($inspections->isEmpty()) {
+            return [];
+        }
+
+        $materials = AccessKey::query()->pluck('material', 'id');
+        $missing = [];
+
+        foreach (Grant::query()->whereIn('server_id', $ids)->where('status', Grant::ACTIVE)->get() as $grant) {
+            $inspection = $inspections->get($grant->server_id);
+            $account = $inspection?->accounts[$grant->linux_user] ?? null;
+
+            // An account that was not read says nothing about what is in it.
+            if ($inspection === null || $account === null || $account['state'] === Inspection::FAILED) {
+                continue;
+            }
+
+            if ($grant->confirmed_at !== null && $inspection->inspected_at !== null && ! $grant->confirmed_at->lt($inspection->inspected_at)) {
+                continue;
+            }
+
+            if (! in_array($materials[$grant->key_id] ?? null, array_column($account['keys'], 'material'), true)) {
+                $missing[$grant->id] = true;
+            }
+        }
+
+        return $missing;
+    }
+
+    /**
      * How the looking at each server stands: when it was last read, and whether a look waits, runs or failed.
      *
      * @param  Collection<int, Server>  $servers

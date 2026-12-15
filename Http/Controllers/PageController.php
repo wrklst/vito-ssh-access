@@ -14,6 +14,7 @@ use App\Vito\Plugins\Wrklst\VitoSshAccess\Models\Event;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Models\Grant;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Models\Inspection;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Models\Operation;
+use App\Vito\Plugins\Wrklst\VitoSshAccess\Support\KeyBlocks;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Support\Overview;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Urls;
 use Illuminate\Contracts\View\View;
@@ -61,23 +62,28 @@ class PageController extends Controller
         $found = Overview::found($servers);
         $elsewhere = Grant::query()->whereNotIn('server_id', $ids)->selectRaw('key_id, count(*) as number')->groupBy('key_id')->pluck('number', 'key_id');
 
+        $manageable = $servers->mapWithKeys(fn (Server $server): array => [$server->id => $this->canManage($request, $server)])->all();
+        $grants = Overview::grants($ids);
+        $blocks = KeyBlocks::build(AccessKey::query()->orderBy('name')->get(), $servers, $manageable, $grants, $found['found'], $sync->hints(), $elsewhere->all());
+        $query = self::text($request, 'q');
+
         return $this->page($request, 'overview', [
             'servers' => $servers,
-            'keys' => AccessKey::query()->orderBy('name')->get(),
-            'grants' => Overview::grants($ids),
-            'elsewhere' => $elsewhere,
-            'accounts' => $servers->mapWithKeys(fn (Server $server): array => [$server->id => $server->getSshUsers()]),
-            'manageable' => $servers->mapWithKeys(fn (Server $server): array => [$server->id => $this->canManage($request, $server)]),
-            // The keys Vito itself logs in with, per server: they are not offered for a grant there.
-            'own' => $servers->mapWithKeys(fn (Server $server): array => [$server->id => VitoKeys::own($server)]),
+            // One block per key. With something typed into the filter, the blocks that have every word of it.
+            'blocks' => KeyBlocks::filter($blocks, $query),
+            'keyCount' => count($blocks),
+            'query' => trim($query),
+            'manageable' => $manageable,
             'busy' => $open->pluck('grant_id')->filter()->flip(),
             'working' => $open->isNotEmpty(),
             'states' => Overview::inspectionStates($servers),
-            // Per key and server, the accounts the key is in without a grant; per server, the keys nobody knows.
-            'found' => $found['found'],
+            'inspecting' => $open->filter(fn (Operation $operation): bool => $operation->type === Operation::INSPECT)->pluck('server_id')->flip(),
+            // Grants the server had confirmed whose key the last inspection did not find.
+            'missing' => Overview::missing($servers),
+            'grantCounts' => Grant::query()->whereIn('server_id', $ids)->selectRaw('server_id, count(*) as number')->groupBy('server_id')->pluck('number', 'server_id'),
+            // Per server, the keys in its accounts that nobody has a name for.
             'unknown' => $found['unknown'],
-            // Where Vito's own records say a key was deployed. A hint beside what the inspections found.
-            'hints' => $sync->hints(),
+            'adoptable' => array_sum(array_column($blocks, 'adoptable')),
             'unusable' => $sync->unusable(),
         ]);
     }
@@ -187,6 +193,43 @@ class PageController extends Controller
         });
     }
 
+    /**
+     * Take one key over as grants wherever the last inspections found it without one.
+     */
+    public function adoptKey(Request $request, int $key): RedirectResponse
+    {
+        return $this->adoptAll($request, null, $key);
+    }
+
+    /**
+     * Grant from the block of a key, where the server is chosen in the form. The form sends the server and the
+     * Linux user as two fields, or, where the page's script did not run, as one field "server:user" of a list
+     * that only holds the users of each server. Either way the pair is checked like any other grant.
+     */
+    public function grantTo(Request $request, int $key): RedirectResponse
+    {
+        app(SchemaManager::class)->ensureInstalled();
+
+        $key = AccessKey::query()->findOrFail($key);
+        [$serverId, $user] = [self::text($request, 'server_id'), self::text($request, 'user')];
+
+        if (preg_match('/^(\d+):(.+)$/D', self::text($request, 'target'), $match) === 1 && $serverId === '') {
+            [$serverId, $user] = [$match[1], $match[2]];
+        }
+
+        if (preg_match('/^\d+$/D', $serverId) !== 1) {
+            return $this->back($request, 'Choose a server and a Linux user to grant access to.', 'error');
+        }
+
+        $server = $this->manageableServer($request, (int) $serverId);
+
+        return $this->attempt($request, function () use ($request, $server, $key, $user): string {
+            $this->manager->grant($request->user(), $key, $server, $user);
+
+            return "\"{$key->name}\" is on its way to {$user} on {$server->name}. This page refreshes until the server confirmed it.";
+        });
+    }
+
     public function revoke(Request $request, int $grant): RedirectResponse
     {
         $grant = $this->manageableGrant($request, $grant);
@@ -239,16 +282,18 @@ class PageController extends Controller
 
     /**
      * Take everything over as grants that the last inspections found without one: on one server, or on all the
-     * person may manage.
+     * person may manage, and for one key or for all.
      */
-    public function adoptAll(Request $request, ?int $server = null): RedirectResponse
+    public function adoptAll(Request $request, ?int $server = null, ?int $key = null): RedirectResponse
     {
         app(SchemaManager::class)->ensureInstalled();
+
+        $only = $key === null ? null : AccessKey::query()->findOrFail($key);
 
         $servers = $server === null
             ? $this->servers($request)->filter(fn (Server $server): bool => $this->canManage($request, $server))
             : collect([$this->manageableServer($request, $server)]);
-        $adopted = $servers->sum(fn (Server $server): int => $this->manager->adoptFound($request->user(), $server));
+        $adopted = $servers->sum(fn (Server $server): int => $this->manager->adoptFound($request->user(), $server, $only));
 
         return $this->back($request, $adopted === 0
             ? 'There was nothing to take over.'
@@ -324,7 +369,8 @@ class PageController extends Controller
         $views = dirname(__DIR__, 2).'/resources/views';
         $embed = $request->boolean('embed');
         // What every address of the page carries on: the frame it runs in.
-        $keep = array_filter(['embed' => $embed ? 1 : null]);
+        // And what was typed into the filter, so an action comes back to the same blocks.
+        $keep = array_filter(['embed' => $embed ? 1 : null, 'q' => trim(self::text($request, 'q')) ?: null]);
 
         return view()->file("{$views}/{$view}.blade.php", [
             ...$data,
@@ -363,7 +409,7 @@ class PageController extends Controller
 
     private function back(Request $request, string $message, string $kind = 'status'): RedirectResponse
     {
-        return redirect()->to(Urls::index($request->only('embed', 'server', 'view')))->with("ssh-access.{$kind}", $message);
+        return redirect()->to(Urls::index($request->only('embed', 'server', 'view', 'q')))->with("ssh-access.{$kind}", $message);
     }
 
     private function canManage(Request $request, Server $server): bool
@@ -418,12 +464,15 @@ class PageController extends Controller
      */
     private function servers(Request $request): Collection
     {
-        return $this->visible ??= $request->user()->allServers()->with('project')->orderBy('name')->get()
-            ->filter(fn (Server $server): bool => (bool) $request->user()->can('update', $server))->values();
-    }
+        // Kept with the request, not with the controller: where Vito runs as a long-lived process, the controller
+        // outlives the request and would answer the next person with this one's servers.
+        if (! $request->attributes->has('ssh-access.servers')) {
+            $request->attributes->set('ssh-access.servers', $request->user()->allServers()->with('project')->orderBy('name')->get()
+                ->filter(fn (Server $server): bool => (bool) $request->user()->can('update', $server))->values());
+        }
 
-    /** @var ?Collection<int, Server> */
-    private ?Collection $visible = null;
+        return $request->attributes->get('ssh-access.servers');
+    }
 
     /**
      * A field of the request as text. Anything else that was sent under the name, a list for example, is no text.

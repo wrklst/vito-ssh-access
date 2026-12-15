@@ -234,7 +234,7 @@ test('a login key of vito for a server that is also on vito\'s key page is still
     ($this->inVito)('the panel', $this->server->sshKey()['public_key']);
     $this->remote->put($this->server, 'root', $this->server->sshKey()['public_key']."\n");
 
-    $this->get(Urls::index())->assertOk()->assertSeeInOrder(['the panel', "Vito's own key for this server. Not managed here."], false)
+    $this->get(Urls::index())->assertOk()->assertSeeInOrder(['the panel', 'Not offered on web-one: there it is the key Vito itself logs in with'], false)
         ->assertDontSee('badge warn">There, not granted here', false)
         ->assertDontSee('unknown key');
 
@@ -383,9 +383,8 @@ test('a key the inspection found in an account without a grant shows in the tabl
     $key = AccessKey::query()->sole();
     $page = $this->get(Urls::index())
         ->assertOk()
-        ->assertSeeInOrder(['web-one', 'Inspected', '2 unknown keys', 'Adopt all found (2)', 'web-two', 'Inspected', 'Adopt all found (1)'])
-        ->assertSeeInOrder(['alice', 'root', 'There, not granted here', 'Adopt', 'shop', 'There, not granted here', 'Adopt', 'vito', 'There, not granted here', 'Adopt'])
-        ->assertSee('Adopt all found (3)')
+        ->assertSeeInOrder(['web-one', 'Inspected', '2 unknown keys', 'web-two', 'Inspected', 'None'])
+        ->assertSeeInOrder(['alice', 'Found without a grant in 3 accounts.', 'Adopt all found (3)', 'web-one', 'root', 'There, not granted here', 'Adopt', 'shop', 'There, not granted here', 'Adopt', 'web-two', 'vito', 'There, not granted here', 'Adopt'])
         ->assertDontSee('badge ok">Active', false);
 
     expect(substr_count((string) $page->getContent(), 'There, not granted here</span>'))->toBe(3)
@@ -406,7 +405,7 @@ test('a key the inspection found in an account without a grant shows in the tabl
         ->and([$this->remote->content($this->server, 'root'), $this->remote->content($this->server, 'shop')])->toBe($before)
         ->and(Event::query()->where('action', 'grant.adopted')->count())->toBe(1);
 
-    $this->get(Urls::index())->assertOk()->assertSeeInOrder(['alice', 'root', 'Active', 'shop', 'There, not granted here', 'vito', 'There, not granted here'])->assertSee('Adopt all found (2)');
+    $this->get(Urls::index())->assertOk()->assertSeeInOrder(['alice', 'Access to 1 account on 1 server, found without a grant in 2 accounts.', 'root', 'Active', 'shop', 'There, not granted here', 'vito', 'There, not granted here'])->assertSee('Adopt all found (2)');
 });
 
 test('adopt all takes everything found over, per server or for the whole table, and changes no account', function (): void {

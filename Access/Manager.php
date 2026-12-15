@@ -264,14 +264,19 @@ class Manager
      * Take every key over as a grant that the last inspection found in an account of the server without one.
      * Each is an operation of its own: the server confirms each key before its grant is active.
      *
+     * @param  ?AccessKey  $only  Take only this key over.
      * @return int How many were taken over.
      */
-    public function adoptFound(?User $user, Server $server): int
+    public function adoptFound(?User $user, Server $server, ?AccessKey $only = null): int
     {
         $adopted = 0;
         $keys = AccessKey::query()->get()->keyBy('id');
 
         foreach (Overview::found(collect([$server]))['found'] as $keyId => $servers) {
+            if ($only !== null && $only->id !== $keyId) {
+                continue;
+            }
+
             foreach ($servers[$server->id] ?? [] as $linuxUser) {
                 try {
                     $this->grant($user, $keys[$keyId], $server, $linuxUser, adopt: true);

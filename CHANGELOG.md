@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.3.0
+
+The page of all servers is laid out by key. With many servers the table of keys against servers had to be scrolled
+sideways and no longer told which server a key had access to.
+
+- One block per key, below each other: the key with where it comes from, its fingerprint and one line on what it
+  has, and below it one row per server on which it has anything, with the Linux users there, their states and
+  "Revoke", and the accounts it was found in without a grant with "Adopt". Servers on which a key has nothing are
+  not listed.
+- "Grant access" at the end of each block: the server, then one of the Linux users Vito knows on it. Without the
+  page's script it is one list of "server: user" entries.
+- "Adopt all found" per key, beside the one for the whole page. The one per server is on the page of the server.
+- The servers have their own list after the keys: last inspection, whether one waits, runs or failed, unknown
+  keys, number of grants, "Inspect now" for each and "Inspect all servers" once.
+- A filter narrows the keys by name, owner, fingerprint or server, while typing and, without the page's script, as
+  a form.
+- A grant whose key the last inspection did not find is shown as "Missing" on this page too, with "Put the key back".
+- Nothing scrolls sideways at any width; on a narrow window the cells of a row stand below each other.
+- The servers a person may see are no longer kept with the controller between requests, which would have mattered
+  where Vito runs as a long-lived process.
+
+The API, the page of a server, the scripts and the tables are unchanged.
+
 ## 0.2.0
 
 What Vito already knows and what is already on the servers shows without anybody typing or clicking through.

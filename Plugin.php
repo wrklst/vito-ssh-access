@@ -59,6 +59,8 @@ class Plugin extends AbstractPlugin
             Route::post('/keys', [PageController::class, 'addKey']);
             Route::post('/keys/{key}/delete', [PageController::class, 'deleteKey'])->whereNumber('key');
             Route::post('/keys/{key}/revoke-all', [PageController::class, 'revokeAll'])->whereNumber('key');
+            Route::post('/keys/{key}/grants', [PageController::class, 'grantTo'])->whereNumber('key');
+            Route::post('/keys/{key}/adopt-all', [PageController::class, 'adoptKey'])->whereNumber('key');
             Route::post('/grants/{grant}/revoke', [PageController::class, 'revoke'])->whereNumber('grant');
             Route::post('/grants/{grant}/retry', [PageController::class, 'retry'])->whereNumber('grant');
             Route::post('/servers/{server}/grants', [PageController::class, 'grant'])->whereNumber('server');

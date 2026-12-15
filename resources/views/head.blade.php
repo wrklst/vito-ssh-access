@@ -91,6 +91,41 @@
         .account-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; padding: 10px 14px; background: var(--row); }
         .fields { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(280px, 3fr) auto; gap: 12px; align-items: end; }
         .empty { padding: 32px 20px; text-align: center; }
+        .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+        [hidden] { display: none !important; }
+        .num { font-variant-numeric: tabular-nums; }
+        /* Lists that never get wider than the page: the columns share its width and their text wraps. */
+        table.list { table-layout: fixed; }
+        table.list th, table.list td { min-width: 0; overflow-wrap: anywhere; }
+        table.list thead th { white-space: normal; }
+        table.list tbody th { min-width: 0; }
+        table.list tbody th a { font-weight: 600; }
+        .server-line { margin-top: 16px; }
+        .section-head { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-end; justify-content: space-between; margin-top: 32px; }
+        .section-head h2 { margin: 0; }
+        .filter { display: flex; flex-wrap: wrap; gap: 8px; flex: 1 1 280px; max-width: 520px; }
+        .filter input { flex: 1 1 200px; min-width: 0; height: 34px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--card); color: var(--text); font: inherit; }
+        .key { margin-top: 16px; }
+        .key-head { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: flex-start; justify-content: space-between; padding: 12px 14px; }
+        .key-about { flex: 1 1 320px; min-width: 0; }
+        .key-about h3 { font-size: 16px; overflow-wrap: anywhere; }
+        .key-about .summary { margin-top: 6px; font-weight: 500; }
+        .key .list thead th { border-top: 1px solid var(--border); }
+        .grant:last-child { margin-bottom: 0; }
+        .key-note { padding: 8px 14px; border-top: 1px solid var(--border); }
+        .grant-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 14px; border-top: 1px solid var(--border); background: var(--row); }
+        .grant-form label { margin: 0; }
+        .grant-form select { height: 28px; font-size: 13px; min-width: 0; max-width: 100%; flex: 0 1 260px; }
+        select, input, textarea, button { max-width: 100%; }
+        /* On a narrow window the cells of a row stand below each other, each under its heading. */
+        @media (max-width: 720px) {
+            table.list, table.list tbody, table.list tr, table.list th, table.list td { display: block; width: auto !important; }
+            table.list thead { display: none; }
+            table.list tbody tr { border-top: 1px solid var(--border); padding: 8px 0; }
+            table.list tbody th, table.list tbody td { border-top: 0; padding: 3px 14px; }
+            table.list td[data-label]::before { content: attr(data-label); display: block; font-size: 12px; color: var(--muted); }
+            table.list td:empty { display: none; }
+        }
         @media (max-width: 800px) { .fields { grid-template-columns: 1fr; } }
     </style>
 </head>
