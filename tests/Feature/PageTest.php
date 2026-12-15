@@ -101,7 +101,8 @@ test('the page of a server shows what is in its accounts and never offers anythi
     $alice = $this->manager->addKey($this->user, 'alice', sshaKey('alice'));
     // Vito's key is even known here by a name: it is still Vito's key.
     $this->manager->addKey($this->user, 'the panel', $vitoKey);
-    SshKey::query()->create(['user_id' => $this->user->id, 'name' => 'carol in vito', 'public_key' => sshaKey('carol', 'carol@desk')]);
+    // On Vito's own page with an option in front: not a key that can be used here, but Vito's name for it is a hint.
+    SshKey::query()->create(['user_id' => $this->user->id, 'name' => 'carol in vito', 'public_key' => 'no-pty '.sshaKey('carol', 'carol@desk')]);
     $this->remote->put($this->server, 'root', $vitoKey."\n".sshaKey('alice', 'left behind')."\n");
     $this->remote->put($this->server, 'vito', $vitoKey."\n");
     $this->remote->put($this->server, 'shop', 'from="198.51.100.7" '.sshaKey('carol', '<b>carol</b>')."\n");

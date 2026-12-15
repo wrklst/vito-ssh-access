@@ -12,6 +12,7 @@ use App\Vito\Plugins\Wrklst\VitoSshAccess\Models\Grant;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Models\Inspection;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Models\Operation;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Remote\Scripts;
+use App\Vito\Plugins\Wrklst\VitoSshAccess\Support\Overview;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -76,6 +77,11 @@ class Manager
     {
         if ($key->grants()->exists()) {
             throw new Refused("\"{$key->name}\" still has access to servers. Revoke it everywhere first.", 409);
+        }
+
+        // It would be back with the next look at Vito's list.
+        if ($key->isInVito()) {
+            throw new Refused("\"{$key->name}\" comes from Vito's own SSH keys. Delete it there; here it then stays only as long as it has grants or until it is deleted.", 409);
         }
 
         Event::record('key.deleted', $user, $key);
@@ -227,6 +233,56 @@ class Manager
             ->first(fn (Operation $operation): bool => $operation->isOpen());
 
         return $waiting ?? $this->queue($server, Operation::INSPECT, $user);
+    }
+
+    /**
+     * Have a server looked at that never was, so what is in its accounts shows without anybody asking. At most
+     * once per server, whatever became of that first look: a server that cannot be reached is not asked again
+     * with every opening of the page. Nobody's name is on it; it is the plugin's own doing.
+     *
+     * @param  iterable<Server>  $servers  Servers the person looking may manage.
+     * @return int How many inspections were queued.
+     */
+    public function inspectNew(iterable $servers): int
+    {
+        $servers = collect($servers)->keyBy('id');
+        $known = Operation::query()->whereIn('server_id', $servers->keys()->all())->where('type', Operation::INSPECT)->distinct()->pluck('server_id')
+            ->merge(Inspection::query()->whereIn('server_id', $servers->keys()->all())->pluck('server_id'))->flip();
+        $queued = 0;
+
+        foreach ($servers as $server) {
+            if (! $known->has($server->id)) {
+                $this->queue($server, Operation::INSPECT, null);
+                $queued++;
+            }
+        }
+
+        return $queued;
+    }
+
+    /**
+     * Take every key over as a grant that the last inspection found in an account of the server without one.
+     * Each is an operation of its own: the server confirms each key before its grant is active.
+     *
+     * @return int How many were taken over.
+     */
+    public function adoptFound(?User $user, Server $server): int
+    {
+        $adopted = 0;
+        $keys = AccessKey::query()->get()->keyBy('id');
+
+        foreach (Overview::found(collect([$server]))['found'] as $keyId => $servers) {
+            foreach ($servers[$server->id] ?? [] as $linuxUser) {
+                try {
+                    $this->grant($user, $keys[$keyId], $server, $linuxUser, adopt: true);
+                    $adopted++;
+                } catch (Refused) {
+                    // Granted or on its way since the page was made, or an account Vito no longer lists.
+                }
+            }
+        }
+
+        return $adopted;
     }
 
     /**

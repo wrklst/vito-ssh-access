@@ -79,6 +79,7 @@
         tbody th { font-weight: 500; min-width: 200px; }
         td.cell { min-width: 170px; }
         .grant { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-bottom: 6px; }
+        .grant.found code { border-bottom: 1px dashed var(--warn-text); }
         .grant form, .inline { display: inline-flex; gap: 4px; align-items: center; }
         .badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 500; white-space: nowrap; }
         .warn { background: var(--warn-bg); color: var(--warn-text); }

@@ -33,6 +33,8 @@ class Event extends Model
     public const array LABELS = [
         'key.added' => 'Key added',
         'key.deleted' => 'Key deleted',
+        'key.synced' => 'Key taken over from Vito',
+        'key.unlinked' => 'Key deleted in Vito, kept here',
         'grant.requested' => 'Access granted',
         'grant.adopted' => 'Existing key taken over as a grant',
         'grant.active' => 'Key is in the account',

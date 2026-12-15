@@ -7,6 +7,7 @@ use App\Models\Project;
 use App\Models\Server;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\Manager;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\Refused;
+use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\VitoSync;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Database\SchemaManager;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Models\AccessKey;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Models\Event;
@@ -30,23 +31,99 @@ class ApiController extends Controller
     public function __construct(private readonly Manager $manager) {}
 
     /**
-     * The keys, each with its grants on the servers of this project.
+     * The keys, each with its grants on the servers of this project and with the accounts there in which the
+     * last inspections found it without a grant. Vito's own SSH keys are among them without having been added.
      */
     public function keys(Project $project): JsonResponse
     {
         $this->project($project);
         $this->manager->forgetDeletedServers();
+        $sync = app(VitoSync::class)->run();
 
-        $servers = $project->servers()->pluck('id')->all();
-        $grants = Overview::grants($servers);
-        $elsewhere = Grant::query()->whereNotIn('server_id', $servers)->selectRaw('key_id, count(*) as number')->groupBy('key_id')->pluck('number', 'key_id');
+        $servers = $project->servers()->get();
+        $ids = $servers->pluck('id')->all();
+        $grants = Overview::grants($ids);
+        $found = Overview::found($servers)['found'];
+        $hints = $sync->hints();
+        $elsewhere = Grant::query()->whereNotIn('server_id', $ids)->selectRaw('key_id, count(*) as number')->groupBy('key_id')->pluck('number', 'key_id');
 
-        return response()->json(['keys' => AccessKey::query()->orderBy('name')->get()->map(fn (AccessKey $key): array => [
-            ...self::keyData($key),
-            'grants' => array_map(fn (Grant $grant): array => $this->grantData($grant, $key), array_merge(...array_values($grants[$key->id] ?? []))),
-            // On servers of other projects. A key can only be deleted when it has no grants anywhere.
-            'grants_elsewhere' => (int) ($elsewhere[$key->id] ?? 0),
+        return response()->json([
+            'keys' => AccessKey::query()->orderBy('name')->get()->map(fn (AccessKey $key): array => [
+                ...self::keyData($key),
+                'grants' => array_map(fn (Grant $grant): array => $this->grantData($grant, $key), array_merge(...array_values($grants[$key->id] ?? []))),
+                // In the account, without a grant. `POST …/inspection/adopt` takes one over.
+                'found' => self::foundData($found[$key->id] ?? []),
+                // Servers of this project where Vito's own records list the key. A hint: Vito does not reliably
+                // know the account, and only an inspection tells whether the key is there.
+                'vito_lists_on_servers' => array_values(array_intersect($hints[$key->id] ?? [], $ids)),
+                // On servers of other projects. A key can only be deleted when it has no grants anywhere.
+                'grants_elsewhere' => (int) ($elsewhere[$key->id] ?? 0),
+            ])->all(),
+            // On Vito's SSH Keys page, but not a key that can be given access here, with the reason.
+            'unusable_vito_keys' => $sync->unusable(),
+        ]);
+    }
+
+    /**
+     * The servers of the project: when each was last inspected, whether an inspection waits, runs or failed, and
+     * what the last one found that has no grant. A server that was never inspected gets its first inspection
+     * queued by this call, once, when the token may manage it.
+     */
+    public function servers(Request $request, Project $project): JsonResponse
+    {
+        $this->project($project);
+        $this->manager->forgetDeletedServers();
+        app(VitoSync::class)->run();
+
+        $servers = $project->servers()->orderBy('name')->get();
+        $this->manager->inspectNew($servers->filter(fn (Server $server): bool => (bool) $request->user()?->can('manage', $server)));
+
+        $states = Overview::inspectionStates($servers);
+        $found = Overview::found($servers);
+
+        return response()->json(['servers' => $servers->map(fn (Server $server): array => [
+            'id' => $server->id,
+            'name' => $server->name,
+            'manageable' => (bool) $request->user()?->can('manage', $server),
+            'users' => $server->getSshUsers(),
+            'inspected_at' => $states[$server->id]['inspected_at']?->toIso8601String(),
+            // never, queued, running, inspected or failed
+            'inspection' => $states[$server->id]['state'],
+            'inspection_error' => $states[$server->id]['error'],
+            'found' => self::foundOnServer($found['found'], $server->id),
+            // Keys in the accounts that no key here matches. `GET …/servers/{server}/ssh-access/inspection` lists them.
+            'unknown_keys' => $found['unknown'][$server->id] ?? null,
         ])->all()]);
+    }
+
+    /**
+     * Have every server of the project inspected that the token may manage.
+     */
+    public function inspectAll(Request $request, Project $project): JsonResponse
+    {
+        $this->project($project);
+
+        [$manageable, $skipped] = $project->servers()->orderBy('name')->get()->partition(fn (Server $server): bool => (bool) $request->user()?->can('manage', $server));
+
+        return response()->json([
+            'operations' => $manageable->map(fn (Server $server): array => self::operationData($this->manager->inspect($request->user(), $server)->refresh()))->values()->all(),
+            // Not ready, so nothing can be asked of them.
+            'skipped_servers' => $skipped->pluck('id')->values()->all(),
+        ], 202);
+    }
+
+    /**
+     * Take everything over as grants that the last inspections found without one on the project's servers.
+     */
+    public function adoptAll(Request $request, Project $project): JsonResponse
+    {
+        $this->project($project);
+        app(VitoSync::class)->run();
+
+        $adopted = $project->servers()->get()->filter(fn (Server $server): bool => (bool) $request->user()?->can('manage', $server))
+            ->sum(fn (Server $server): int => $this->manager->adoptFound($request->user(), $server));
+
+        return response()->json(['adopted' => $adopted], 202);
     }
 
     public function addKey(Request $request, Project $project): JsonResponse
@@ -55,7 +132,7 @@ class ApiController extends Controller
 
         $key = $this->attempt(fn (): AccessKey => $this->manager->addKey($request->user(), self::text($request, 'name'), self::text($request, 'public_key')));
 
-        return response()->json([...self::keyData($key), 'grants' => [], 'grants_elsewhere' => 0], 201);
+        return response()->json([...self::keyData($key), 'grants' => [], 'found' => [], 'vito_lists_on_servers' => [], 'grants_elsewhere' => 0], 201);
     }
 
     public function deleteKey(Request $request, Project $project, int $key): JsonResponse
@@ -149,6 +226,7 @@ class ApiController extends Controller
     public function inspection(Project $project, Server $server): JsonResponse
     {
         $this->prepare($project, $server);
+        app(VitoSync::class)->run();
 
         $inspection = Inspection::query()->where('server_id', $server->id)->first();
 
@@ -191,6 +269,17 @@ class ApiController extends Controller
     }
 
     /**
+     * Take everything over as grants that the last inspection found on this server without one.
+     */
+    public function adoptFound(Request $request, Project $project, Server $server): JsonResponse
+    {
+        $this->prepare($project, $server, manage: true);
+        app(VitoSync::class)->run();
+
+        return response()->json(['adopted' => $this->manager->adoptFound($request->user(), $server)], 202);
+    }
+
+    /**
      * Take a leftover out of the account.
      */
     public function remove(Request $request, Project $project, Server $server): JsonResponse
@@ -229,7 +318,46 @@ class ApiController extends Controller
             'public_key' => rtrim("{$key->type} {$key->material} {$key->comment}"),
             'created_by' => $key->created_by,
             'created_at' => $key->created_at?->toIso8601String(),
+            // What Vito's own SSH Keys page has on the key. `in_vito` is false once it was deleted there.
+            'in_vito' => $key->isInVito(),
+            'vito_key_id' => $key->vito_key_id,
+            'vito_name' => $key->vito_name,
+            'vito_owner' => $key->vito_owner,
         ];
+    }
+
+    /**
+     * @param  array<int, array<int, list<string>>>  $found
+     * @return list<array{key_id: int, user: string}>
+     */
+    private static function foundOnServer(array $found, int $serverId): array
+    {
+        $here = [];
+
+        foreach ($found as $keyId => $byServer) {
+            foreach ($byServer[$serverId] ?? [] as $user) {
+                $here[] = ['key_id' => $keyId, 'user' => $user];
+            }
+        }
+
+        return $here;
+    }
+
+    /**
+     * @param  array<int, list<string>>  $byServer
+     * @return list<array{server_id: int, user: string}>
+     */
+    private static function foundData(array $byServer): array
+    {
+        $found = [];
+
+        foreach ($byServer as $serverId => $users) {
+            foreach ($users as $user) {
+                $found[] = ['server_id' => $serverId, 'user' => $user];
+            }
+        }
+
+        return $found;
     }
 
     /**

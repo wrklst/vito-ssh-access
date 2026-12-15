@@ -115,6 +115,18 @@ class SchemaManager
             });
         }
 
+        // Columns that came with later versions. A plugin has no migrations Vito would run on an update, so the
+        // tables are brought up to date here.
+        if (! Schema::hasColumn(self::KEYS, 'vito_key_id')) {
+            Schema::table(self::KEYS, function (Blueprint $table): void {
+                // The row of Vito's own `ssh_keys` this key is taken over from, while that row exists.
+                $table->unsignedBigInteger('vito_key_id')->nullable()->index();
+                // What Vito calls the key and who it belongs to there, as last seen.
+                $table->string('vito_name')->nullable();
+                $table->string('vito_owner')->nullable();
+            });
+        }
+
         self::$ready = true;
     }
 

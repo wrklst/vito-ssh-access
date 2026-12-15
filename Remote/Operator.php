@@ -254,10 +254,18 @@ class Operator
             $keys += count($accounts[$linuxUser]['keys']);
         }
 
+        $count = count($accounts);
+
+        // Where no account answered, nothing was learned: what an earlier look found stays, with its date.
+        if ($failed >= max(1, $count)) {
+            $this->finish($operation, false, 'None of the '.$count.' '.Str::plural('account', $count).' could be read. '.(collect($accounts)->first()['error'] ?? ''));
+
+            return;
+        }
+
         Inspection::query()->updateOrCreate(['server_id' => $server->id], ['accounts' => $accounts, 'inspected_at' => now()]);
 
-        $count = count($accounts);
-        $this->finish($operation, $failed < max(1, $count), "{$keys} ".Str::plural('key', $keys)." in {$count} ".Str::plural('account', $count).($failed > 0 ? ", {$failed} of them could not be read" : '').'.');
+        $this->finish($operation, true, "{$keys} ".Str::plural('key', $keys)." in {$count} ".Str::plural('account', $count).($failed > 0 ? ", {$failed} of them could not be read" : '').'.');
     }
 
     /**

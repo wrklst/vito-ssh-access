@@ -7,6 +7,7 @@ use App\Models\Server;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\Manager;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\Refused;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\VitoKeys;
+use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\VitoSync;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Database\SchemaManager;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Models\AccessKey;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Models\Event;
@@ -36,6 +37,8 @@ class PageController extends Controller
     {
         app(SchemaManager::class)->ensureInstalled();
         $this->manager->forgetDeletedServers();
+        // What Vito's own SSH Keys page has is in the list without anybody typing it again.
+        $sync = app(VitoSync::class)->run();
 
         $servers = $this->servers($request);
 
@@ -50,8 +53,12 @@ class PageController extends Controller
             return $this->server($request, $server);
         }
 
+        // A server nobody looked at yet is looked at now, in the queue, so the table fills by itself.
+        $this->manager->inspectNew($servers->filter(fn (Server $server): bool => $this->canManage($request, $server)));
+
         $ids = $servers->pluck('id')->all();
         $open = Overview::openOperations($ids);
+        $found = Overview::found($servers);
         $elsewhere = Grant::query()->whereNotIn('server_id', $ids)->selectRaw('key_id, count(*) as number')->groupBy('key_id')->pluck('number', 'key_id');
 
         return $this->page($request, 'overview', [
@@ -65,6 +72,13 @@ class PageController extends Controller
             'own' => $servers->mapWithKeys(fn (Server $server): array => [$server->id => VitoKeys::own($server)]),
             'busy' => $open->pluck('grant_id')->filter()->flip(),
             'working' => $open->isNotEmpty(),
+            'states' => Overview::inspectionStates($servers),
+            // Per key and server, the accounts the key is in without a grant; per server, the keys nobody knows.
+            'found' => $found['found'],
+            'unknown' => $found['unknown'],
+            // Where Vito's own records say a key was deployed. A hint beside what the inspections found.
+            'hints' => $sync->hints(),
+            'unusable' => $sync->unusable(),
         ]);
     }
 
@@ -86,6 +100,7 @@ class PageController extends Controller
             'busy' => $open->pluck('grant_id')->filter()->flip(),
             'inspecting' => $open->contains(fn (Operation $operation): bool => $operation->type === Operation::INSPECT),
             'operations' => Operation::query()->where('server_id', $server->id)->orderByDesc('id')->limit(15)->get(),
+            'foundHere' => array_sum(array_map(fn (array $byServer): int => count($byServer[$server->id] ?? []), Overview::found(collect([$server]))['found'])),
             'keyNames' => AccessKey::query()->pluck('name', 'id'),
             'vitoKeys' => count(VitoKeys::own($server)),
             'working' => $open->isNotEmpty(),
@@ -204,6 +219,40 @@ class PageController extends Controller
         $this->manager->inspect($request->user(), $server);
 
         return $this->back($request, "Reading the accounts of {$server->name}. This page refreshes until that is done.");
+    }
+
+    /**
+     * Have every server looked at that the person may manage.
+     */
+    public function inspectAll(Request $request): RedirectResponse
+    {
+        app(SchemaManager::class)->ensureInstalled();
+
+        $servers = $this->servers($request);
+        $manageable = $servers->filter(fn (Server $server): bool => $this->canManage($request, $server));
+        $manageable->each(fn (Server $server) => $this->manager->inspect($request->user(), $server));
+        $left = $servers->count() - $manageable->count();
+
+        return $this->back($request, "Reading the accounts of {$manageable->count()} ".Str::plural('server', $manageable->count()).'. This page refreshes until that is done.'
+            .($left > 0 ? " {$left} ".($left === 1 ? 'is' : 'are').' not ready and '.($left === 1 ? 'was' : 'were').' left out.' : ''));
+    }
+
+    /**
+     * Take everything over as grants that the last inspections found without one: on one server, or on all the
+     * person may manage.
+     */
+    public function adoptAll(Request $request, ?int $server = null): RedirectResponse
+    {
+        app(SchemaManager::class)->ensureInstalled();
+
+        $servers = $server === null
+            ? $this->servers($request)->filter(fn (Server $server): bool => $this->canManage($request, $server))
+            : collect([$this->manageableServer($request, $server)]);
+        $adopted = $servers->sum(fn (Server $server): int => $this->manager->adoptFound($request->user(), $server));
+
+        return $this->back($request, $adopted === 0
+            ? 'There was nothing to take over.'
+            : "{$adopted} ".Str::plural('key', $adopted).' in accounts '.($adopted === 1 ? 'is' : 'are').' taken over as '.Str::plural('grant', $adopted).'. Nothing changes on the servers; they only confirm the keys.');
     }
 
     public function adopt(Request $request, int $server): RedirectResponse

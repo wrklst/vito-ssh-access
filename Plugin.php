@@ -53,6 +53,9 @@ class Plugin extends AbstractPlugin
         Route::middleware(['web', 'auth', 'has-project'])->prefix(Urls::PREFIX)->group(function (): void {
             Route::get('/', [PageController::class, 'index']);
             Route::get('/summary', [PageController::class, 'summary']);
+            Route::post('/inspect', [PageController::class, 'inspectAll']);
+            Route::post('/adopt-all', [PageController::class, 'adoptAll']);
+            Route::post('/servers/{server}/adopt-all', [PageController::class, 'adoptAll'])->whereNumber('server');
             Route::post('/keys', [PageController::class, 'addKey']);
             Route::post('/keys/{key}/delete', [PageController::class, 'deleteKey'])->whereNumber('key');
             Route::post('/keys/{key}/revoke-all', [PageController::class, 'revokeAll'])->whereNumber('key');
@@ -71,6 +74,9 @@ class Plugin extends AbstractPlugin
             Route::post('/keys', [ApiController::class, 'addKey'])->middleware('ability:write');
             Route::delete('/keys/{key}', [ApiController::class, 'deleteKey'])->middleware('ability:write')->whereNumber('key');
             Route::get('/events', [ApiController::class, 'events'])->middleware('ability:read');
+            Route::get('/servers', [ApiController::class, 'servers'])->middleware('ability:read');
+            Route::post('/inspect', [ApiController::class, 'inspectAll'])->middleware('ability:write');
+            Route::post('/adopt', [ApiController::class, 'adoptAll'])->middleware('ability:write');
         });
 
         Route::middleware(['api', 'auth:sanctum', 'can-see-project'])->prefix(Urls::API_SERVER)->group(function (): void {
@@ -81,6 +87,7 @@ class Plugin extends AbstractPlugin
             Route::post('/inspect', [ApiController::class, 'inspect'])->middleware('ability:write');
             Route::get('/inspection', [ApiController::class, 'inspection'])->middleware('ability:read');
             Route::post('/inspection/adopt', [ApiController::class, 'adopt'])->middleware('ability:write');
+            Route::post('/inspection/adopt-all', [ApiController::class, 'adoptFound'])->middleware('ability:write');
             Route::post('/inspection/remove', [ApiController::class, 'remove'])->middleware('ability:write');
             Route::post('/inspection/name', [ApiController::class, 'name'])->middleware('ability:write');
         });

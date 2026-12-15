@@ -8,6 +8,7 @@ use App\Vito\Plugins\Wrklst\VitoSshAccess\Models\AccessKey;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Models\Grant;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Models\Inspection;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Models\Operation;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 
 /**
@@ -27,6 +28,21 @@ class Overview
 
     /** The key Vito itself logs in with. */
     public const string VITO = 'vito';
+
+    /** Never looked at. */
+    public const string NEVER = 'never';
+
+    /** A look waits for its turn. */
+    public const string WAITING = 'queued';
+
+    /** A look runs. */
+    public const string INSPECTING = 'running';
+
+    /** The last look got through. */
+    public const string INSPECTED = 'inspected';
+
+    /** The last look did not get through. */
+    public const string INSPECTION_FAILED = 'failed';
 
     /**
      * The grants of the given servers, by key and server, the Linux users in the order of the alphabet.
@@ -127,6 +143,101 @@ class Overview
         }
 
         return $accounts;
+    }
+
+    /**
+     * What the last inspections found that the books do not have, for the table of all servers: the accounts in
+     * which a known key is without a grant, and how many keys per server nobody has a name for.
+     *
+     * Vito's own keys for a server are neither: they are in the accounts and belong there.
+     *
+     * @param  Collection<int, Server>  $servers
+     * @return array{found: array<int, array<int, list<string>>>, unknown: array<int, int>}
+     */
+    public static function found(Collection $servers): array
+    {
+        $ids = $servers->pluck('id')->all();
+        $inspections = Inspection::query()->whereIn('server_id', $ids)->get()->keyBy('server_id');
+        $found = [];
+        $unknown = [];
+
+        if ($inspections->isEmpty()) {
+            return ['found' => [], 'unknown' => []];
+        }
+
+        $keys = AccessKey::query()->pluck('id', 'material');
+        $granted = [];
+
+        foreach (Grant::query()->whereIn('server_id', $ids)->get() as $grant) {
+            $granted["{$grant->key_id}:{$grant->server_id}:{$grant->linux_user}"] = true;
+        }
+
+        foreach ($servers as $server) {
+            $inspection = $inspections->get($server->id);
+
+            if ($inspection === null) {
+                continue;
+            }
+
+            $own = VitoKeys::own($server);
+            $unknownHere = [];
+
+            foreach ($inspection->accounts ?? [] as $user => $account) {
+                foreach ($account['keys'] as $line) {
+                    if (in_array($line['material'], $own, true)) {
+                        continue;
+                    }
+
+                    $keyId = $keys[$line['material']] ?? null;
+
+                    if ($keyId === null) {
+                        $unknownHere[$line['material']] = true;
+                    } elseif (! isset($granted["{$keyId}:{$server->id}:{$user}"]) && ! in_array((string) $user, $found[$keyId][$server->id] ?? [], true)) {
+                        $found[$keyId][$server->id][] = (string) $user;
+                    }
+                }
+            }
+
+            // One key in three accounts is one key nobody knows.
+            $unknown[$server->id] = count($unknownHere);
+        }
+
+        return ['found' => $found, 'unknown' => $unknown];
+    }
+
+    /**
+     * How the looking at each server stands: when it was last read, and whether a look waits, runs or failed.
+     *
+     * @param  Collection<int, Server>  $servers
+     * @return array<int, array{inspected_at: ?Carbon, state: string, error: ?string}>
+     */
+    public static function inspectionStates(Collection $servers): array
+    {
+        $ids = $servers->pluck('id')->all();
+        $inspected = Inspection::query()->whereIn('server_id', $ids)->pluck('inspected_at', 'server_id');
+        $last = Operation::query()->whereIn('server_id', $ids)->where('type', Operation::INSPECT)->orderBy('id')->get()->keyBy('server_id');
+        $states = [];
+
+        foreach ($ids as $id) {
+            $operation = $last->get($id);
+            $at = $inspected[$id] ?? null;
+
+            $states[$id] = [
+                'inspected_at' => $at,
+                'state' => match (true) {
+                    $operation !== null && $operation->isOpen() => $operation->status === Operation::RUNNING ? self::INSPECTING : self::WAITING,
+                    // The last look did not get through. What an earlier one found is still shown, with its age.
+                    $operation !== null && $operation->shownStatus() === Operation::FAILED => self::INSPECTION_FAILED,
+                    $at !== null => self::INSPECTED,
+                    default => self::NEVER,
+                },
+                'error' => $operation !== null && $operation->shownStatus() === Operation::FAILED
+                    ? ($operation->result ?? 'The inspection did not finish. The logs of the server in Vito may tell why.')
+                    : null,
+            ];
+        }
+
+        return $states;
     }
 
     /**

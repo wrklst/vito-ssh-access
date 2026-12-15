@@ -113,6 +113,13 @@
         without it Vito, and this page with it, would be locked out of the server.
         Nothing is removed that nobody asked to remove.
     </p>
+    @if ($manageable && $foundHere > 1)
+        <form method="POST" action="{{ Urls::to("servers/{$server->id}/adopt-all", $back) }}" style="margin-top:12px"
+              data-confirm="{{ "Take all {$foundHere} keys that are in an account without a grant over as grants? Nothing changes on the server." }}">
+            @csrf
+            <button class="btn" type="submit">Adopt all found ({{ $foundHere }})</button>
+        </form>
+    @endif
     @if ($inspection === null)
         <div class="card empty muted">The accounts of this server were not read yet. "Inspect now" reads them; nothing is changed by that.</div>
     @endif

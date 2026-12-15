@@ -18,6 +18,12 @@ and Linux user, and does not use Vito's table for them.
 
 - **Keys.** A key has a name (whose it is, or what it is for), the public key and its fingerprint. Keys are the same
   for all projects of the Vito instance. Adding a key gives it no access anywhere.
+- **The keys Vito already knows are there by themselves.** Every key of Vito's own SSH Keys page is in the list,
+  under Vito's name for it and with its owner, without anybody typing it again; a key added in Vito later follows
+  the next time the list is shown. See [Vito's own keys](#vitos-own-keys).
+- **What is already on the servers shows by itself.** A server that was never inspected is inspected once when the
+  page is opened, in the queue, and "Inspect all servers" reads them all again. A key that is found in an account
+  without a grant shows in the table as "There, not granted here", with "Adopt" beside it.
 - **Grants.** A grant lets one key log in as one Linux user of one server: root, the SSH user of the server, or the
   user of a site. Only accounts Vito knows for that server can be chosen. A grant is *pending* until the server
   confirmed the key, then *active*; *failed* with the reason when the key could not be put into the account;
@@ -45,11 +51,37 @@ and Linux user, and does not use Vito's table for them.
 
 Nothing is removed that nobody asked to remove, and reading the accounts changes nothing.
 
+## Vito's own keys
+
+Each time the list of keys is shown, the plugin reads Vito's `ssh_keys` table and writes only what changed; doing
+it again changes nothing, and Vito's table is never written to.
+
+- A key is the same key by its **key material**. One that is in the plugin already is linked to Vito's entry and
+  keeps its own name; it is not listed twice, and two entries in Vito with the same key are one key here.
+- A key that came from Vito carries Vito's name and follows it when it is renamed there. While Vito has the key it
+  cannot be deleted here, because it would come back; delete it in Vito.
+- **Deleting a key in Vito ends no grant.** The entry stays here with all its grants, marked as deleted in Vito,
+  and is from then on a key of the plugin alone: its access is taken away by revoking it, and it can be deleted
+  here once it has no grant left. Keys on servers are never removed because a row disappeared somewhere.
+- A key of Vito that does not pass the plugin's checks, because it has options in front, a type OpenSSH no longer
+  accepts, or a comment with other characters, is listed below the table as **"Known to Vito, cannot be used here"**
+  with the reason. It is not changed in Vito and not offered here.
+- A key Vito itself logs in to a server with stays out of everything on that server, also when somebody put it on
+  Vito's SSH Keys page.
+- **Vito's record of where a key was deployed is a hint, nothing more.** Vito keeps one row per key and server and
+  overwrites its Linux user, so the account is not read from it at all. A cell without a grant and without a find
+  says "Vito's SSH Keys page lists it on this server", and whether the last inspection found the key. No grant is
+  ever made from Vito's record: what is in the accounts, only an inspection tells.
+
 ## Where it is
 
 - **SSH Access** in Vito's main navigation (a key icon) opens the page for all servers: a table with one row per key
   and one column per server. Each cell lists the Linux users the key may log in as on that server, each with its
-  status and "Revoke", and a small form to grant another one. Below the table keys are added.
+  status and "Revoke", the accounts where the last inspection found the key without a grant, each with "Adopt",
+  and a small form to grant another one. The head of each column tells when the server was last inspected,
+  whether an inspection waits, runs or failed (with the reason), how many keys in its accounts nobody has a name
+  for (a link to the page of the server), and "Adopt all found" for that server. Above the table are "Inspect all
+  servers" and "Adopt all found" for everything. Below the table keys are added.
 - **SSH Access** in the menu of a server, next to Vito's "SSH Keys", and the name of a server in the table open the
   page of that server: its grants, "Inspect now" with what is in the accounts, and its last operations.
 - **Audit trail** is a tab of the page.
@@ -81,9 +113,12 @@ Keys and the audit trail, below `/api/projects/{project}/ssh-access`:
 
 | Method | Path | Does |
 | --- | --- | --- |
-| `GET` | `/keys` | The keys, each with its grants on the servers of this project and the number of grants elsewhere |
+| `GET` | `/keys` | The keys, Vito's own included, each with its grants on the servers of this project, the accounts it was `found` in without a grant, the servers Vito's records list it on (`vito_lists_on_servers`, a hint) and the number of grants elsewhere. `unusable_vito_keys` lists what Vito has that cannot be used here, with the reason |
 | `POST` | `/keys` | Add a key. `name`, `public_key` (the line of a `.pub` file) |
-| `DELETE` | `/keys/{key}` | Delete a key. `409` while it has a grant anywhere |
+| `DELETE` | `/keys/{key}` | Delete a key. `409` while it has a grant anywhere, or while it is on Vito's SSH Keys page |
+| `GET` | `/servers` | The servers of the project: `inspected_at`, `inspection` (`never`, `queued`, `running`, `inspected`, `failed`) with `inspection_error`, what was `found` without a grant, and the number of `unknown_keys`. Queues the first inspection of a server that never had one, once |
+| `POST` | `/inspect` | Have all servers of the project inspected that the token may manage. `skipped_servers` are not ready |
+| `POST` | `/adopt` | Take everything over as grants that the last inspections found without one on these servers |
 | `GET` | `/events` | The audit trail of the project's servers and of the keys, newest first |
 
 One server, below `/api/projects/{project}/servers/{server}/ssh-access`:
@@ -97,11 +132,13 @@ One server, below `/api/projects/{project}/servers/{server}/ssh-access`:
 | `POST` | `/inspect` | Have the accounts read |
 | `GET` | `/inspection` | What the last inspection found, per account; `stale` when keys were granted or revoked since |
 | `POST` | `/inspection/adopt` | Take a key without a grant over as a grant. `key_id`, `user` |
+| `POST` | `/inspection/adopt-all` | Take every key over that the last inspection found on this server without a grant |
 | `POST` | `/inspection/remove` | Take a key without a grant out of the account. `key_id`, `user` |
 | `POST` | `/inspection/name` | Give an unknown key a name. `user`, `fingerprint`, `name` |
 
 `GET` needs the ability `read`, everything else `write`. An inspection lists keys by fingerprint; key material of
-keys that are not known here is not part of any answer.
+keys that are not known here is not part of any answer. `GET /servers` starts first inspections only for servers
+the token may manage, which takes a token that may write to the project.
 
 ```sh
 # Add alice's key, let her log in as the user of a site, and see how it went.
@@ -122,7 +159,8 @@ curl https://vito.example.com/api/projects/1/servers/2/ssh-access \
 In Vito: **Admin → Plugins**, install the plugin from this repository's URL, then enable it.
 
 The plugin creates five tables of its own (`ssh_access_keys`, `ssh_access_grants`, `ssh_access_operations`,
-`ssh_access_inspections`, `ssh_access_events`) and changes none of Vito's. Uninstalling keeps them, and with them
+`ssh_access_inspections`, `ssh_access_events`) and changes none of Vito's. After an update the plugin brings its
+tables up to date by itself the first time it is used. Uninstalling keeps them, and with them
 the record of which keys the plugin put where; set `ssh-access.drop_tables_on_uninstall` to `true` to have them
 dropped. The keys on the servers stay where they are either way.
 
@@ -159,7 +197,12 @@ The work on the servers runs in Vito's `ssh` queue, like Vito's own.
   one and put in place in one step, and only when exactly the lines of that key are missing from it. Lines that are
   comments are never touched, and a link in the place of the file is left alone and reported.
 - **Keys are instance-wide.** Everyone who is owner or admin of some project can add keys and sees the names and
-  fingerprints of all keys. A name is what somebody typed; the fingerprint is what identifies a key. Check it
+  fingerprints of all keys. That includes the keys of Vito's own SSH Keys page, which in Vito each user only sees
+  for themselves: their names, owners and fingerprints are shown here to everyone who may use this page.
+- **Vito's tables are read, never written, and only half trusted.** A key from Vito's page passes the same checks
+  as a pasted one before it can be used. Vito's record of where a key was deployed never creates a grant.
+- **The first inspection is automatic.** Opening the page reads the `authorized_keys` of the accounts of every
+  server that was never inspected and that the person may manage. Reading changes nothing on a server. A name is what somebody typed; the fingerprint is what identifies a key. Check it
   before giving a key access. Who added a key and who granted what is in the audit trail.
 - **Logs.** Granting and revoking appear in the logs of the server in Vito, with what the script printed.
   Inspections do not: they list who can log in, and every member of the project can read those logs.
@@ -177,10 +220,13 @@ The work on the servers runs in Vito's `ssh` queue, like Vito's own.
   options, the inspection shows them and a grant that takes the key over leaves the line as it is.
 - A person is one key. Somebody with two keys is two entries, "alice laptop" and "alice desktop". A key cannot be
   renamed; delete it and add it again while it has no grants.
-- Nothing expires by itself, and nothing is inspected on a schedule: what somebody changes on a server by hand is
-  seen when "Inspect now" is pressed.
-- Vito's own "SSH Keys" page keeps working beside the plugin and knows nothing of it. Keys deployed there show up
-  in an inspection as unknown, with Vito's name for them, or as keys without a grant.
+- Nothing expires by itself, and after the first inspection nothing is inspected on a schedule: what somebody
+  changes on a server by hand is seen at the next "Inspect all servers" or "Inspect now".
+- A first inspection that failed is not repeated by itself; the table says so with the reason, and "Inspect all
+  servers" tries again.
+- Vito's own "SSH Keys" page keeps working beside the plugin and knows nothing of it. What is deployed there shows
+  up at the next inspection as a key "there, not granted here"; what is granted here does not show up in Vito.
+- With many keys and many servers the table gets large; it has no filter yet.
 - The grants of a server that is deleted in Vito are dropped with a note in the audit trail.
 - The audit trail has no export and is never shortened.
 - Tested against Vito 4.3.0 and the 4.x branch. The plugin uses Vito's SSH connection and its list of accounts,
@@ -199,8 +245,8 @@ VITO_REF=4.x bin/ci     # against the moving release branch
 
 The tests talk to no server. The scripts the plugin would send over SSH are run with bash against a directory per
 account, with `id`, `getent` and `flock` replaced by stand-ins, so the tests see what the scripts really do to an
-`authorized_keys` file. That is not the same as a server: this version has **not been run against a real server**,
-through Vito's SSH connection and `sudo`, or in a browser inside Vito.
+`authorized_keys` file. That is not the same as a server: what was added in 0.2.0 has **not been run against a real
+server**, through Vito's SSH connection and `sudo`, or in a browser inside Vito.
 
 ## License
 

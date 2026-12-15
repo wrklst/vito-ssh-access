@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.2.0
+
+What Vito already knows and what is already on the servers shows without anybody typing or clicking through.
+
+- The keys of Vito's own SSH Keys page are in the list by themselves, under Vito's name and with their owner. A key
+  that is in the plugin already is linked, not listed twice: the same key material is the same entry. Keys added
+  or renamed in Vito later follow. Nothing is written to Vito's tables.
+- A key of Vito that cannot be used here (options in front of it, a type OpenSSH no longer accepts, a comment with
+  other characters, or one Vito cannot decrypt) is listed as "Known to Vito, cannot be used here" with the reason.
+- Deleting a key in Vito ends no grant: the entry stays with its grants, marked as deleted in Vito, and can be
+  deleted here once it has none. While Vito has a key it cannot be deleted here.
+- A server that was never inspected is inspected once when the page or `GET …/ssh-access/servers` is opened, in the
+  queue. "Inspect all servers" on the page and `POST …/ssh-access/inspect` read all servers the person may manage.
+- The table shows per server when it was last inspected, whether an inspection waits, runs or failed, with the
+  reason, and how many keys in its accounts nobody has a name for.
+- A key the last inspection found in an account without a grant shows in the table as "There, not granted here",
+  with "Adopt" for that one, "Adopt all found" per server and for the whole table, and the same in the API.
+  Adopting changes nothing on a server; the server only confirms the key.
+- Where Vito's own records list a key on a server, the table says so as a hint. No grant is made from it, and the
+  Linux user Vito recorded is not read at all.
+- An inspection in which no account could be read no longer replaces what an earlier one found, and counts as
+  failed.
+- The table of servers is shown also while there are no keys.
+
+Updating from 0.1.0 needs nothing: the plugin adds three columns to its table of keys by itself.
+
 ## 0.1.0
 
 The first version.
