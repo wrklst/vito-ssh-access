@@ -1,0 +1,59 @@
+{
+    "$schema": "https://raw.githubusercontent.com/vitodeploy/plugins/main/schema/manifest.schema.json",
+    "name": "wrklst/vito-ssh-access",
+    "description": "One place for who may log in where: give the SSH keys of people access to Linux users of VitoDeploy servers, see what is granted, and take it away again.",
+    "version": "0.1.0",
+    "type": "vito-plugin",
+    "license": "AGPL-3.0-only",
+    "keywords": [
+        "vitodeploy",
+        "vitodeploy-plugin",
+        "ssh",
+        "ssh-keys",
+        "access"
+    ],
+    "authors": [
+        {
+            "name": "WrkLst",
+            "homepage": "https://github.com/wrklst"
+        }
+    ],
+    "require": {
+        "php": "^8.4"
+    },
+    "require-dev": {
+        "laravel/pint": "^1.10"
+    },
+    "autoload": {
+        "psr-4": {
+            "App\\Vito\\Plugins\\Wrklst\\VitoSshAccess\\": ""
+        },
+        "exclude-from-classmap": [
+            "/tests/"
+        ]
+    },
+    "scripts": {
+        "lint": "pint",
+        "lint:test": "pint --test"
+    },
+    "extra": {
+        "vito": {
+            "name": "SSH Access",
+            "categories": [
+                "security",
+                "ssh"
+            ],
+            "homepage": "https://github.com/wrklst/vito-ssh-access",
+            "repository": "https://github.com/wrklst/vito-ssh-access",
+            "author": {
+                "name": "WrkLst",
+                "github": "wrklst"
+            },
+            "official": false,
+            "min_vito_version": "4.0.0"
+        }
+    },
+    "config": {
+        "sort-packages": true
+    }
+}

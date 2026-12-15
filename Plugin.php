@@ -1,0 +1,121 @@
+<?php
+
+namespace App\Vito\Plugins\Wrklst\VitoSshAccess;
+
+use App\Plugins\AbstractPlugin;
+use App\Plugins\RegisterServerFeature;
+use App\Plugins\RegisterServerFeatureAction;
+use App\Plugins\RegisterViews;
+use App\Vito\Plugins\Wrklst\VitoSshAccess\Database\SchemaManager;
+use App\Vito\Plugins\Wrklst\VitoSshAccess\Http\Controllers\ApiController;
+use App\Vito\Plugins\Wrklst\VitoSshAccess\Http\Controllers\PageController;
+use App\Vito\Plugins\Wrklst\VitoSshAccess\Http\Middleware\InjectNavigation;
+use App\Vito\Plugins\Wrklst\VitoSshAccess\ServerFeatures\OpenAccess;
+use Illuminate\Support\Facades\Route;
+
+class Plugin extends AbstractPlugin
+{
+    public const string VIEW_NAMESPACE = 'ssh-access';
+
+    public const string FEATURE = 'ssh-access';
+
+    protected string $name = 'SSH Access';
+
+    protected string $description = 'One place for who may log in where: give the keys of people access to Linux users of servers, see what is granted, and take it away again.';
+
+    public function boot(): void
+    {
+        config(['ssh-access' => array_replace(require __DIR__.'/config.php', config('ssh-access', []))]);
+
+        RegisterViews::make(self::VIEW_NAMESPACE)->path(__DIR__.'/resources/views')->register();
+
+        $this->registerRoutes();
+        $this->registerFeatures();
+    }
+
+    public function install(): void
+    {
+        app(SchemaManager::class)->ensureInstalled();
+    }
+
+    public function enable(): void
+    {
+        app(SchemaManager::class)->ensureInstalled();
+    }
+
+    public function uninstall(): void
+    {
+        app(SchemaManager::class)->uninstall();
+    }
+
+    private function registerRoutes(): void
+    {
+        Route::middleware(['web', 'auth', 'has-project'])->prefix(Urls::PREFIX)->group(function (): void {
+            Route::get('/', [PageController::class, 'index']);
+            Route::get('/summary', [PageController::class, 'summary']);
+            Route::post('/keys', [PageController::class, 'addKey']);
+            Route::post('/keys/{key}/delete', [PageController::class, 'deleteKey'])->whereNumber('key');
+            Route::post('/keys/{key}/revoke-all', [PageController::class, 'revokeAll'])->whereNumber('key');
+            Route::post('/grants/{grant}/revoke', [PageController::class, 'revoke'])->whereNumber('grant');
+            Route::post('/grants/{grant}/retry', [PageController::class, 'retry'])->whereNumber('grant');
+            Route::post('/servers/{server}/grants', [PageController::class, 'grant'])->whereNumber('server');
+            Route::post('/servers/{server}/inspect', [PageController::class, 'inspect'])->whereNumber('server');
+            Route::post('/servers/{server}/adopt', [PageController::class, 'adopt'])->whereNumber('server');
+            Route::post('/servers/{server}/remove', [PageController::class, 'remove'])->whereNumber('server');
+            Route::post('/servers/{server}/name', [PageController::class, 'name'])->whereNumber('server');
+        });
+
+        // The same middleware and abilities as the endpoints of Vito's own API.
+        Route::middleware(['api', 'auth:sanctum', 'can-see-project'])->prefix(Urls::API_PROJECT)->group(function (): void {
+            Route::get('/keys', [ApiController::class, 'keys'])->middleware('ability:read');
+            Route::post('/keys', [ApiController::class, 'addKey'])->middleware('ability:write');
+            Route::delete('/keys/{key}', [ApiController::class, 'deleteKey'])->middleware('ability:write')->whereNumber('key');
+            Route::get('/events', [ApiController::class, 'events'])->middleware('ability:read');
+        });
+
+        Route::middleware(['api', 'auth:sanctum', 'can-see-project'])->prefix(Urls::API_SERVER)->group(function (): void {
+            Route::get('/', [ApiController::class, 'server'])->middleware('ability:read');
+            Route::post('/grants', [ApiController::class, 'grant'])->middleware('ability:write');
+            Route::delete('/grants/{grant}', [ApiController::class, 'revoke'])->middleware('ability:write')->whereNumber('grant');
+            Route::get('/operations/{operation}', [ApiController::class, 'operation'])->middleware('ability:read')->whereNumber('operation');
+            Route::post('/inspect', [ApiController::class, 'inspect'])->middleware('ability:write');
+            Route::get('/inspection', [ApiController::class, 'inspection'])->middleware('ability:read');
+            Route::post('/inspection/adopt', [ApiController::class, 'adopt'])->middleware('ability:write');
+            Route::post('/inspection/remove', [ApiController::class, 'remove'])->middleware('ability:write');
+            Route::post('/inspection/name', [ApiController::class, 'name'])->middleware('ability:write');
+        });
+
+        // The navigation script is also loaded on the sign-in page (see InjectNavigation), so it is served without
+        // a session. It is the same file as in the public repository.
+        Route::middleware(['web'])
+            ->get(Urls::PREFIX.'/assets/{stamp}/{file}', [PageController::class, 'asset'])
+            ->where(['stamp' => '[a-f0-9]{10}', 'file' => '[a-z-]+\.js']);
+
+        app('router')->pushMiddlewareToGroup('web', InjectNavigation::class);
+
+        Route::getRoutes()->refreshNameLookups();
+        Route::getRoutes()->refreshActionLookups();
+    }
+
+    /**
+     * Vito refuses a feature that is registered twice, and it switches a plugin off whose start fails. The feature
+     * is already there when the configuration was cached while the plugin was running, so it is added only where
+     * it is missing.
+     */
+    private function registerFeatures(): void
+    {
+        if (config('server.features.'.self::FEATURE) !== null) {
+            return;
+        }
+
+        RegisterServerFeature::make(self::FEATURE)
+            ->label('SSH Access')
+            ->description('Which key may log in as which Linux user of this server, and what is in the accounts')
+            ->register();
+
+        RegisterServerFeatureAction::make(self::FEATURE, 'open')
+            ->label('Open')
+            ->handler(OpenAccess::class)
+            ->register();
+    }
+}
