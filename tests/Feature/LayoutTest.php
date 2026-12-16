@@ -204,7 +204,7 @@ test('a key without any access has its card, and vito\'s own key is not offered 
     expect($alice->textContent)->toContain('No access yet')
         ->and($page->query('.//li', $alice)->length)->toBe(0)
         ->and(($this->texts)($page, './/form[@data-grant-form]//optgroup/@label', $alice))->toBe(['web-one', 'web-three', 'web-two'])
-        ->and(($this->texts)($page, './/button', $alice))->toBe(['Delete key', 'Give access'])
+        ->and(($this->texts)($page, './/button', $alice))->toBe(['Delete key', 'Give access', 'All servers and sites', 'All servers and sites, also new ones'])
         // The login key of Vito for web-one can be granted elsewhere, never there.
         ->and(($this->texts)($page, './/form[@data-grant-form]//optgroup/@label', $panel))->toBe(['web-three', 'web-two'])
         ->and($panel->textContent)->toContain("Vito's own key on web-one.");

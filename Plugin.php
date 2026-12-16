@@ -3,14 +3,17 @@
 namespace App\Vito\Plugins\Wrklst\VitoSshAccess;
 
 use App\Plugins\AbstractPlugin;
+use App\Plugins\RegisterCommand;
 use App\Plugins\RegisterServerFeature;
 use App\Plugins\RegisterServerFeatureAction;
 use App\Plugins\RegisterViews;
+use App\Vito\Plugins\Wrklst\VitoSshAccess\Console\KeepUpCommand;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Database\SchemaManager;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Http\Controllers\ApiController;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Http\Controllers\PageController;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Http\Middleware\InjectNavigation;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\ServerFeatures\OpenAccess;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Facades\Route;
 
 class Plugin extends AbstractPlugin
@@ -29,8 +32,11 @@ class Plugin extends AbstractPlugin
 
         RegisterViews::make(self::VIEW_NAMESPACE)->path(__DIR__.'/resources/views')->register();
 
+        RegisterCommand::make(KeepUpCommand::class)->register();
+
         $this->registerRoutes();
         $this->registerFeatures();
+        $this->registerSchedule();
     }
 
     public function install(): void
@@ -57,6 +63,8 @@ class Plugin extends AbstractPlugin
             Route::post('/keys', [PageController::class, 'addKey']);
             Route::post('/keys/{key}/delete', [PageController::class, 'deleteKey'])->whereNumber('key');
             Route::post('/keys/{key}/revoke-all', [PageController::class, 'revokeAll'])->whereNumber('key');
+            Route::post('/keys/{key}/everywhere', [PageController::class, 'everywhere'])->whereNumber('key');
+            Route::post('/keys/{key}/not-default', [PageController::class, 'notDefault'])->whereNumber('key');
             Route::post('/keys/{key}/grants', [PageController::class, 'grantTo'])->whereNumber('key');
             Route::post('/grants/{grant}/revoke', [PageController::class, 'revoke'])->whereNumber('grant');
             Route::post('/grants/{grant}/retry', [PageController::class, 'retry'])->whereNumber('grant');
@@ -70,6 +78,7 @@ class Plugin extends AbstractPlugin
         Route::middleware(['api', 'auth:sanctum', 'can-see-project'])->prefix(Urls::API_PROJECT)->group(function (): void {
             Route::get('/keys', [ApiController::class, 'keys'])->middleware('ability:read');
             Route::post('/keys', [ApiController::class, 'addKey'])->middleware('ability:write');
+            Route::post('/keys/{key}/everywhere', [ApiController::class, 'everywhere'])->middleware('ability:write')->whereNumber('key');
             Route::delete('/keys/{key}', [ApiController::class, 'deleteKey'])->middleware('ability:write')->whereNumber('key');
             Route::get('/events', [ApiController::class, 'events'])->middleware('ability:read');
             Route::get('/servers', [ApiController::class, 'servers'])->middleware('ability:read');
@@ -100,6 +109,15 @@ class Plugin extends AbstractPlugin
 
         Route::getRoutes()->refreshNameLookups();
         Route::getRoutes()->refreshActionLookups();
+    }
+
+    private function registerSchedule(): void
+    {
+        $register = static function (Schedule $schedule): void {
+            $schedule->command('ssh-access:keep-up')->everyFiveMinutes()->withoutOverlapping(10);
+        };
+
+        app()->resolved(Schedule::class) ? $register(app(Schedule::class)) : app()->afterResolving(Schedule::class, $register);
     }
 
     /**

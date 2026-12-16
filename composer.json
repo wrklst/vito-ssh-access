@@ -2,7 +2,7 @@
     "$schema": "https://raw.githubusercontent.com/vitodeploy/plugins/main/schema/manifest.schema.json",
     "name": "wrklst/vito-ssh-access",
     "description": "One place for who may log in where: give the SSH keys of people access to Linux users of VitoDeploy servers, see what is granted, and take it away again.",
-    "version": "0.4.0",
+    "version": "0.5.0",
     "type": "vito-plugin",
     "license": "AGPL-3.0-only",
     "keywords": [

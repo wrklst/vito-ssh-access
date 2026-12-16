@@ -21,6 +21,8 @@ use Illuminate\Support\Carbon;
  * @property ?int $vito_key_id
  * @property ?string $vito_name
  * @property ?string $vito_owner
+ * @property ?Carbon $default_since Since when it is given to new servers and sites by itself.
+ * @property ?int $default_by
  * @property ?Carbon $created_at
  */
 class AccessKey extends Model
@@ -44,6 +46,19 @@ class AccessKey extends Model
     public function isInVito(): bool
     {
         return $this->vito_key_id !== null;
+    }
+
+    public function isDefault(): bool
+    {
+        return $this->default_since !== null;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function casts(): array
+    {
+        return ['default_since' => 'datetime'];
     }
 
     /**

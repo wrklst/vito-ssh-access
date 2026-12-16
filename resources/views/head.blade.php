@@ -107,6 +107,9 @@
         .add summary::-webkit-details-marker { display: none; }
         .add summary:hover { color: var(--text); }
         .add form { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 16px 12px; }
+        .everywhere { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 16px 12px; }
+        .add .everywhere form { padding: 0; }
+        .default { margin-left: 4px; padding: 1px 7px; border-radius: 999px; background: var(--row); color: var(--muted); font-size: 12px; font-weight: 500; }
         .add select { flex: 1 1 130px; min-width: 0; height: 30px; font-size: 13px; }
         .add .btn { height: 30px; }
         .menu .id { max-width: 300px; padding: 7px 10px; white-space: normal; }

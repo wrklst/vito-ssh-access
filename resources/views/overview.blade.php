@@ -44,6 +44,14 @@
                                 <label for="public_key">Public key</label>
                                 <textarea id="public_key" name="public_key" required spellcheck="false" placeholder="ssh-ed25519 AAAA… alice@laptop"></textarea>
                             </div>
+                            <div class="field">
+                                <label for="access">Access</label>
+                                <select id="access" name="access" style="width:100%">
+                                    <option value="">None yet</option>
+                                    <option value="all">All servers and sites</option>
+                                    <option value="default">All servers and sites, also new ones</option>
+                                </select>
+                            </div>
                             <button class="btn btn-primary" type="submit">Add key</button>
                         </form>
                     </div>
@@ -125,15 +133,18 @@
                 <article class="card" data-key-block data-search="{{ $block['search'] }}" aria-labelledby="key-{{ $key->id }}">
                     <header>
                         <div class="about">
-                            <h3 id="key-{{ $key->id }}">{{ $key->name }}</h3>
+                            <h3 id="key-{{ $key->id }}">{{ $key->name }}@if ($key->isDefault()) <span class="default" title="New servers and sites get this key by themselves">Default</span>@endif</h3>
                             @if ($about !== '') <p class="muted">{{ $about }}</p> @endif
                         </div>
                         <details class="menu">
                             <summary class="tool" title="More" aria-label="More for {{ $key->name }}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></summary>
                             <div>
                                 <p class="id muted"><code>{{ $key->type }} {{ $key->fingerprint }}</code></p>
+                                @if ($key->isDefault() && $canAddKeys)
+                                    <form method="POST" action="{{ Urls::to("keys/{$key->id}/not-default", $keep) }}">@csrf<button type="submit">Do not add to new servers</button></form>
+                                @endif
                                 @if ($block['removable'] > 0)
-                                    <form method="POST" action="{{ Urls::to("keys/{$key->id}/revoke-all", $keep) }}" data-confirm="{{ "Take all access of \"{$key->name}\" away?\n\nThe key is taken out of {$block['removable']} ".Str::plural('account', $block['removable']).". Sessions that are open stay open." }}">
+                                    <form method="POST" action="{{ Urls::to("keys/{$key->id}/revoke-all", $keep) }}" data-confirm="{{ "Take all access of \"{$key->name}\" away?\n\nThe key is taken out of {$block['removable']} ".Str::plural('account', $block['removable']).". Sessions that are open stay open.".($key->isDefault() ? "\n\nIt is no longer a default key then." : '') }}">
                                         @csrf
                                         <button class="danger" type="submit">Take all access away</button>
                                     </form>
@@ -177,11 +188,13 @@
                         <p class="note muted" @if ($block['rows'] === []) style="padding-top:12px" @endif>Vito's own key on {{ implode(', ', $block['own']) }}.</p>
                     @endif
 
-                    @if ($block['targets'] !== [])
+                    @php $anywhere = $canAddKeys && $block['own'] === [] && in_array(true, $manageable, true) && ($block['without'] > 0 || ! $key->isDefault()); @endphp
+                    @if ($block['targets'] !== [] || $anywhere)
                         {{-- One list of "server: user" that only holds the users of each server, so it is right without
                              a script. The page's script turns it into two lists: the server, then its users. --}}
                         <details class="add">
                             <summary>+ Give access</summary>
+                            @if ($block['targets'] !== [])
                             <form method="POST" action="{{ Urls::to("keys/{$key->id}/grants", $keep) }}" data-grant-form>
                                 @csrf
                                 <label class="sr-only" for="target-{{ $key->id }}">Server and Linux user</label>
@@ -193,6 +206,18 @@
                                 </select>
                                 <button class="btn btn-small btn-primary" type="submit">Give access</button>
                             </form>
+                            @endif
+                            @if ($anywhere)
+                                @php $question = "Give \"{$key->name}\" access to all servers and sites?\n\nIt is added to {$block['without']} more ".Str::plural('account', $block['without']).": the user Vito works with and the users of all sites. Not root."; @endphp
+                                <div class="everywhere">
+                                    @if ($block['without'] > 0)
+                                        <form method="POST" action="{{ Urls::to("keys/{$key->id}/everywhere", $keep) }}" data-confirm="{{ $question }}">@csrf<button class="btn btn-small" type="submit">All servers and sites</button></form>
+                                    @endif
+                                    @unless ($key->isDefault())
+                                        <form method="POST" action="{{ Urls::to("keys/{$key->id}/everywhere", $keep) }}" data-confirm="{{ $question."\n\nNew servers and sites get it by themselves from then on." }}">@csrf<input type="hidden" name="default" value="1"><button class="btn btn-small" type="submit">All servers and sites, also new ones</button></form>
+                                    @endunless
+                                </div>
+                            @endif
                         </details>
                     @endif
                 </article>

@@ -127,6 +127,14 @@ class SchemaManager
             });
         }
 
+        if (! Schema::hasColumn(self::KEYS, 'default_since')) {
+            Schema::table(self::KEYS, function (Blueprint $table): void {
+                // A default key is given to new servers and sites by itself, on behalf of this person.
+                $table->timestamp('default_since')->nullable();
+                $table->unsignedBigInteger('default_by')->nullable();
+            });
+        }
+
         self::$ready = true;
     }
 

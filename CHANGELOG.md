@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0
+
+- **Access to all servers and sites in one click**, under "Give access" and when a key is added: the user Vito works with
+  on every server and the users of all sites. Never root.
+- **Default keys**: a key can also be added to every server and site that is created later, by itself, within five
+  minutes. Where somebody takes it away it stays away. "Take all access away" ends it.
+- API: `POST …/keys/{key}/everywhere`, and `default` with every key.
+
 ## 0.4.0
 
 - **The pages were redone**, in the same look as Docker Overview 0.4: one card per key, one line per server with the

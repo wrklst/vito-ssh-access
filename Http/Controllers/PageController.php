@@ -4,6 +4,7 @@ namespace App\Vito\Plugins\Wrklst\VitoSshAccess\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Models\Server;
+use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\Everywhere;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\Manager;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\Refused;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\VitoSync;
@@ -31,7 +32,7 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
  */
 class PageController extends Controller
 {
-    public function __construct(private readonly Manager $manager) {}
+    public function __construct(private readonly Manager $manager, private readonly Everywhere $everywhere) {}
 
     public function index(Request $request): View
     {
@@ -118,7 +119,9 @@ class PageController extends Controller
         return $this->attempt($request, function () use ($request): string {
             $key = $this->manager->addKey($request->user(), self::text($request, 'name'), self::text($request, 'public_key'));
 
-            return "\"{$key->name}\" was added ({$key->fingerprint}). It has no access anywhere yet.";
+            return in_array(self::text($request, 'access'), ['all', 'default'], true)
+                ? $this->giveEverywhere($request, $key, self::text($request, 'access') === 'default')
+                : "\"{$key->name}\" was added. It has no access anywhere yet.";
         });
     }
 
@@ -135,6 +138,36 @@ class PageController extends Controller
     }
 
     /**
+     * Give a key access to all servers the person may manage, and with `default` also to those that come later.
+     */
+    public function everywhere(Request $request, int $key): RedirectResponse
+    {
+        $this->assertCanAddKeys($request);
+
+        return $this->back($request, $this->giveEverywhere($request, AccessKey::query()->findOrFail($key), $request->boolean('default')));
+    }
+
+    public function notDefault(Request $request, int $key): RedirectResponse
+    {
+        $this->assertCanAddKeys($request);
+        $key = AccessKey::query()->findOrFail($key);
+        $this->everywhere->dropDefault($request->user(), $key);
+
+        return $this->back($request, "\"{$key->name}\" is no longer added to new servers and sites. The access it has stays.");
+    }
+
+    private function giveEverywhere(Request $request, AccessKey $key, bool $default): string
+    {
+        $given = $this->everywhere->give($request->user(), $key, $this->servers($request)->filter(fn (Server $server): bool => $this->canManage($request, $server)));
+
+        if ($default) {
+            $this->everywhere->makeDefault($request->user(), $key);
+        }
+
+        return "\"{$key->name}\" is on its way to {$given} ".Str::plural('account', $given).'.'.($default ? ' New servers and sites get it by themselves.' : '');
+    }
+
+    /**
      * Take a key out of every account it has access to on the servers the person may manage, whether it was given
      * that access here or an inspection found it there.
      */
@@ -146,6 +179,8 @@ class PageController extends Controller
         $servers = $this->servers($request)->filter(fn (Server $server): bool => $this->canManage($request, $server))->keyBy('id');
         $started = 0;
         $skipped = 0;
+        // It would only be added to the next new site again.
+        $this->everywhere->dropDefault($request->user(), $key);
 
         foreach ($key->grants()->with('key', 'server')->get() as $grant) {
             if (! $servers->has($grant->server_id)) {

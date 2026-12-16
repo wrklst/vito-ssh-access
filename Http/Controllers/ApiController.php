@@ -5,6 +5,7 @@ namespace App\Vito\Plugins\Wrklst\VitoSshAccess\Http\Controllers;
 use App\Http\Controllers\Controller;
 use App\Models\Project;
 use App\Models\Server;
+use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\Everywhere;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\Manager;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\Refused;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\VitoSync;
@@ -144,6 +145,19 @@ class ApiController extends Controller
         $this->attempt(fn () => $this->manager->deleteKey($request->user(), $key));
 
         return response()->json(null, 204);
+    }
+
+    /**
+     * Give a key access to every server of the project: to the user Vito works with and to the users of all sites.
+     */
+    public function everywhere(Request $request, Everywhere $everywhere, Project $project, int $key): JsonResponse
+    {
+        $this->project($project);
+
+        $key = AccessKey::query()->findOrFail($key);
+        $servers = $project->servers()->get()->filter(fn (Server $server): bool => (bool) $request->user()?->can('manage', $server));
+
+        return response()->json(['accounts' => $everywhere->give($request->user(), $key, $servers)], 202);
     }
 
     /**
@@ -316,6 +330,8 @@ class ApiController extends Controller
             'fingerprint' => $key->fingerprint,
             'comment' => $key->comment,
             'public_key' => rtrim("{$key->type} {$key->material} {$key->comment}"),
+            // Given to new servers and sites by itself.
+            'default' => $key->isDefault(),
             'created_by' => $key->created_by,
             'created_at' => $key->created_at?->toIso8601String(),
             // What Vito's own SSH Keys page has on the key. `in_vito` is false once it was deleted there.

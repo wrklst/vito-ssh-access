@@ -21,6 +21,11 @@ and Linux user, and does not use Vito's table for them.
 - **The keys Vito already knows are there by themselves.** Every key of Vito's own SSH Keys page is in the list,
   under Vito's name for it and with its owner, without anybody typing it again; a key added in Vito later follows
   the next time the list is shown. See [Vito's own keys](#vitos-own-keys).
+- **Access everywhere, and default keys.** "All servers and sites" gives a key access to every server in one click: to the
+  user Vito works with and to the users of all sites, never to root. "All servers and sites, also new ones" makes it a
+  **default key** as well, for the machines one works from: within five minutes it is added to every server and site
+  that is created later. An account it was taken out of does not get it again. It is given on behalf of the person who
+  made it a default key and only reaches servers that person may manage. Several keys can be default keys.
 - **What is already on the servers shows by itself.** A server that was never inspected is inspected once when the
   page is opened, in the queue, and "Check servers" reads them all again. A key that is found in an account is shown
   as the access it is, whoever put it there, and is taken away with the same click.
@@ -124,6 +129,7 @@ Keys and the audit trail, below `/api/projects/{project}/ssh-access`:
 | --- | --- | --- |
 | `GET` | `/keys` | The keys, Vito's own included, each with its grants on the servers of this project, the accounts it was `found` in without a grant, the servers Vito's records list it on (`vito_lists_on_servers`, a hint) and the number of grants elsewhere. `unusable_vito_keys` lists what Vito has that cannot be used here, with the reason |
 | `POST` | `/keys` | Add a key. `name`, `public_key` (the line of a `.pub` file) |
+| `POST` | `/keys/{key}/everywhere` | Give the key access to all servers of the project: Vito's user and the users of all sites |
 | `DELETE` | `/keys/{key}` | Delete a key. `409` while it has a grant anywhere, or while it is on Vito's SSH Keys page |
 | `GET` | `/servers` | The servers of the project: `inspected_at`, `inspection` (`never`, `queued`, `running`, `inspected`, `failed`) with `inspection_error`, what was `found` without a grant, and the number of `unknown_keys`. Queues the first inspection of a server that never had one, once |
 | `POST` | `/inspect` | Have all servers of the project inspected that the token may manage. `skipped_servers` are not ready |

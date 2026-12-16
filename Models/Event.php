@@ -42,6 +42,8 @@ class Event extends Model
         'revoke.requested' => 'Access revoked',
         'revoke.done' => 'Key is out of the account',
         'revoke.failed' => 'Key could not be taken out of the account',
+        'key.default' => 'Made a default key',
+        'key.not_default' => 'No longer a default key',
         'grant.forgotten' => 'Grant dropped with its server',
         'remove.requested' => 'Removal of a key without a grant asked for',
         'remove.done' => 'Key without a grant is out of the account',

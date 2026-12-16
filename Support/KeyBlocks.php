@@ -3,6 +3,7 @@
 namespace App\Vito\Plugins\Wrklst\VitoSshAccess\Support;
 
 use App\Models\Server;
+use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\Everywhere;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\VitoKeys;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Models\AccessKey;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Models\Grant;
@@ -28,16 +29,18 @@ class KeyBlocks
      * @param  array<int, true>  $missing  See Overview::missing().
      * @param  array<int|string, mixed>  $busy  IDs of the grants something is being done with, as keys.
      * @param  Collection<string, Operation>  $removals  See Overview::removals().
-     * @return list<array{key: AccessKey, rows: list<array{server: Server, manageable: bool, tone: string, accounts: list<array<string, mixed>>}>, targets: list<array{server: Server, users: list<string>}>, own: list<string>, grants: int, found: int, removable: int, elsewhere: int, search: string}>
+     * @return list<array{key: AccessKey, rows: list<array{server: Server, manageable: bool, tone: string, accounts: list<array<string, mixed>>}>, targets: list<array{server: Server, users: list<string>}>, own: list<string>, grants: int, found: int, removable: int, without: int, elsewhere: int, search: string}>
      */
     public static function build(Collection $keys, Collection $servers, array $manageable, array $grants, array $found, array $elsewhere, array $missing, array $busy, Collection $removals): array
     {
         $accounts = [];
         $own = [];
+        $everywhere = [];
 
         foreach ($servers as $server) {
             $accounts[$server->id] = $server->getSshUsers();
             $own[$server->id] = VitoKeys::own($server);
+            $everywhere[$server->id] = Everywhere::accounts($server);
         }
 
         $blocks = [];
@@ -46,7 +49,7 @@ class KeyBlocks
             $rows = [];
             $targets = [];
             $ownOn = [];
-            $counts = ['grants' => 0, 'found' => 0, 'removable' => 0];
+            $counts = ['grants' => 0, 'found' => 0, 'removable' => 0, 'without' => 0];
 
             foreach ($servers as $server) {
                 $here = $grants[$key->id][$server->id] ?? [];
@@ -72,6 +75,8 @@ class KeyBlocks
                     $counts['found'] += count($foundHere);
                     $counts['removable'] += $manageable[$server->id] ? count(array_filter($accountsHere, fn (array $access): bool => $access['remove'])) : 0;
                 }
+
+                $counts['without'] += $isOwn || ! $manageable[$server->id] ? 0 : count(array_diff($everywhere[$server->id], array_column($accountsHere, 'user')));
 
                 // Where it has access already, it is not offered a second time.
                 $free = array_values(array_diff($accounts[$server->id], array_column($accountsHere, 'user')));
