@@ -4,6 +4,10 @@
         const question = event.target.dataset ? event.target.dataset.confirm : null;
         if (question && !window.confirm(question)) event.preventDefault();
     });
+    // A menu closes when something else is clicked.
+    document.addEventListener('click', (event) => {
+        document.querySelectorAll('details.menu[open]').forEach((menu) => menu.contains(event.target) || menu.removeAttribute('open'));
+    });
 </script>
 @if ($embed)
     <script>

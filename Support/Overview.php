@@ -62,20 +62,92 @@ class Overview
     }
 
     /**
-     * How a grant reads: its status, and the plain truth about whether the key can log in.
+     * How a key stands in one account, the way the page shows it: nothing to say when it simply has access, otherwise
+     * what is going on and what can be done about it.
      *
-     * @return array{label: string, tone: string, hint: string}
+     * @param  bool  $missing  See missing().
+     * @param  bool  $busy  Whether an operation on the grant waits or runs.
+     * @return array{user: string, tone: string, label: ?string, error: ?string, grant: ?Grant, remove: bool, retry: ?string}
      */
-    public static function status(Grant $grant): array
+    public static function access(Grant $grant, bool $missing, bool $busy): array
     {
-        return match ($grant->status) {
-            Grant::ACTIVE => ['label' => 'Active', 'tone' => 'ok', 'hint' => 'The server confirmed the key in this account'.($grant->confirmed_at ? ' '.$grant->confirmed_at->diffForHumans() : '').'.'],
-            Grant::PENDING => ['label' => 'Pending', 'tone' => 'info', 'hint' => 'The key is on its way to the server.'],
-            Grant::REMOVING => $grant->last_error === null
-                ? ['label' => 'Removing', 'tone' => 'info', 'hint' => 'The key is being taken out of the account. Until that is confirmed it can still log in.']
-                : ['label' => 'Removal failed', 'tone' => 'bad', 'hint' => 'The key may still be able to log in. '.$grant->last_error],
-            default => ['label' => 'Failed', 'tone' => 'bad', 'hint' => 'The key could not be put into the account; whether it is there is not known. '.$grant->last_error],
+        [$tone, $label, $error, $remove, $retry] = match (true) {
+            $grant->status === Grant::REMOVING && $grant->last_error !== null => ['bad', 'could not be removed', $grant->last_error, true, null],
+            $grant->status === Grant::REMOVING => ['busy', 'removing…', null, false, null],
+            $grant->status === Grant::PENDING => ['busy', 'adding…', null, true, 'Try again'],
+            $grant->status === Grant::FAILED => ['bad', 'could not be added', $grant->last_error, true, 'Try again'],
+            $missing => ['bad', 'gone from the server', null, true, 'Put back'],
+            default => ['ok', null, null, true, null],
         };
+
+        return ['user' => $grant->linux_user, 'tone' => $tone, 'label' => $label, 'error' => $error, 'grant' => $grant, 'remove' => $remove && ! $busy, 'retry' => $busy ? null : $retry];
+    }
+
+    /**
+     * The same for an account the last inspection found the key in, without a grant here. The key can log in there
+     * like any other.
+     *
+     * @return array{user: string, tone: string, label: ?string, error: ?string, grant: ?Grant, remove: bool, retry: ?string}
+     */
+    public static function foundAccess(string $user, ?Operation $removal): array
+    {
+        $open = (bool) $removal?->isOpen();
+        $failed = ! $open && $removal?->shownStatus() === Operation::FAILED;
+
+        return ['user' => $user, 'tone' => $open ? 'busy' : ($failed ? 'bad' : 'ok'), 'label' => $open ? 'removing…' : ($failed ? 'could not be removed' : null),
+            'error' => $failed ? $removal->result : null, 'grant' => null, 'remove' => ! $open, 'retry' => null];
+    }
+
+    /**
+     * The last time each key without a grant was to be taken out of an account, by "key:server:user".
+     *
+     * @param  list<int>  $serverIds
+     * @return Collection<string, Operation>
+     */
+    public static function removals(array $serverIds): Collection
+    {
+        return Operation::query()->whereIn('server_id', $serverIds)->where('type', Operation::REMOVE)->orderBy('id')->get()
+            ->keyBy(fn (Operation $operation): string => "{$operation->key_id}:{$operation->server_id}:{$operation->linux_user}");
+    }
+
+    /**
+     * One card per Linux user of a server, with the keys that may log in as that user.
+     *
+     * @param  array<int|string, mixed>  $busy  IDs of the grants something is being done with, as keys.
+     * @return list<array{user: string, error: ?string, access: list<array<string, mixed>>, vito: bool, unknown: list<array<string, mixed>>, free: list<AccessKey>}>
+     */
+    public static function accounts(Server $server, ?Inspection $inspection, array $busy): array
+    {
+        $found = collect(self::inspection($server, $inspection))->keyBy('user');
+        $grants = Grant::query()->where('server_id', $server->id)->with('key')->get()->groupBy('linux_user');
+        $missing = self::missing(collect([$server]));
+        $removals = self::removals([$server->id]);
+        $keys = AccessKey::query()->orderBy('name')->get()->reject(fn (AccessKey $key): bool => VitoKeys::isOwn($server, $key->material));
+        $cards = [];
+
+        foreach (collect($server->getSshUsers())->merge($found->keys())->merge($grants->keys())->map(strval(...))->unique() as $user) {
+            $account = $found->get($user);
+            $lines = collect($account['keys'] ?? []);
+            $options = $lines->filter(fn (array $line): bool => $line['key'] !== null)->mapWithKeys(fn (array $line): array => [$line['key']->id => $line['options']]);
+
+            $access = collect($grants->get($user) ?? [])
+                ->map(fn (Grant $grant): array => [...self::access($grant, isset($missing[$grant->id]), isset($busy[$grant->id])), 'key' => $grant->key])
+                ->concat($lines->where('kind', self::LEFTOVER)->unique(fn (array $line): int => $line['key']->id)
+                    ->map(fn (array $line): array => [...self::foundAccess($user, $removals->get("{$line['key']->id}:{$server->id}:{$user}")), 'key' => $line['key']]))
+                ->map(fn (array $row): array => [...$row, 'options' => $options[$row['key']?->id] ?? ''])
+                ->sortBy(fn (array $row): string => mb_strtolower((string) $row['key']?->name))->values();
+
+            $cards[] = [
+                'user' => $user,
+                'error' => $account['error'] ?? null,
+                'access' => $access->all(),
+                'vito' => $lines->contains('kind', self::VITO),
+                'unknown' => $lines->where('kind', self::UNKNOWN)->unique('fingerprint')->values()->all(),
+                'free' => in_array($user, $server->getSshUsers(), true) ? $keys->reject(fn (AccessKey $key): bool => $access->contains(fn (array $row): bool => $row['key']?->id === $key->id))->values()->all() : [],
+            ];
+        }
+
+        return $cards;
     }
 
     /**

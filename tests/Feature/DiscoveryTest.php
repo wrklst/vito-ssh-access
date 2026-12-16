@@ -86,7 +86,7 @@ test('the keys vito knows are in the list without anybody adding them, with vito
         ->and(Grant::query()->count())->toBe(0)
         ->and(Event::query()->where('action', 'key.synced')->count())->toBe(2);
 
-    $this->get(Urls::index())->assertOk()->assertSeeInOrder(['alice laptop', "From Vito's SSH keys of Olive Owner", 'bob', "From Vito's SSH keys of Bob Builder"], false);
+    $this->get(Urls::index())->assertOk()->assertSeeInOrder(['alice laptop', 'Olive Owner', 'bob', 'Bob Builder']);
 
     Sanctum::actingAs($this->user, ['read']);
     $this->getJson("{$this->project}/keys")
@@ -179,11 +179,8 @@ test('a key of vito that cannot be used here is listed with the reason, not drop
         ->and($unusable['odd comment']['reason'])->toContain('comment')
         ->and($unusable['unreadable']['reason'])->toBe('Vito cannot read the key it stored.');
 
-    $this->get(Urls::index())
-        ->assertOk()
-        ->assertSeeInOrder(['Known to Vito, cannot be used here', 'restricted backup', 'Olive Owner', 'Options in front of the key are not accepted', 'old dsa', 'odd comment', 'unreadable'])
-        // Not offered for a grant anywhere.
-        ->assertDontSee('for restricted backup');
+    // Nobody can do anything about it on the page, so it is not there. The API tells.
+    $this->get(Urls::index())->assertOk()->assertSee('fine')->assertDontSee('restricted backup');
 
     Sanctum::actingAs($this->user, ['read']);
     $this->getJson("{$this->project}/keys")
@@ -220,7 +217,7 @@ test('deleting a key in vito ends no grant: the entry stays here, and can be del
         ->and($this->remote->content($this->server, 'shop'))->toBe(sshaKey('alice')."\n")
         ->and(Event::query()->where('action', 'key.unlinked')->count())->toBe(1);
 
-    $this->get(Urls::index())->assertOk()->assertSeeInOrder(['alice', 'deleted there', 'shop', 'Active']);
+    $this->get(Urls::index())->assertOk()->assertSeeInOrder(['alice', 'web-one', 'shop']);
 
     $this->manager->revoke($this->user, Grant::query()->sole());
     $this->manager->deleteKey($this->user, $key->refresh());
@@ -234,9 +231,9 @@ test('a login key of vito for a server that is also on vito\'s key page is still
     ($this->inVito)('the panel', $this->server->sshKey()['public_key']);
     $this->remote->put($this->server, 'root', $this->server->sshKey()['public_key']."\n");
 
-    $this->get(Urls::index())->assertOk()->assertSeeInOrder(['the panel', 'Not offered on web-one: there it is the key Vito itself logs in with'], false)
-        ->assertDontSee('badge warn">There, not granted here', false)
-        ->assertDontSee('unknown key');
+    $this->get(Urls::index())->assertOk()->assertSeeInOrder(['the panel', "Vito's own key on web-one"], false)
+        ->assertDontSee('Take access away')
+        ->assertDontSee('Unknown keys');
 
     $key = AccessKey::query()->sole();
 
@@ -253,7 +250,7 @@ test('a server that was never inspected gets one inspection queued when the page
 
     $this->get(Urls::index())
         ->assertOk()
-        ->assertSeeInOrder(['web-new', 'Not inspected yet', 'web-one', 'Inspection waits for its turn', 'web-two', 'Inspection waits for its turn'])
+        ->assertSee('Checking servers…')
         ->assertSee('http-equiv="refresh"', false);
 
     // Queued, not run: nothing was asked of a server while the page was made.
@@ -269,7 +266,7 @@ test('a server that was never inspected gets one inspection queued when the page
 
     ($this->work)();
 
-    $this->get(Urls::index())->assertOk()->assertSee('Inspected')->assertDontSee('Inspection waits')->assertDontSee('http-equiv="refresh"', false);
+    $this->get(Urls::index())->assertOk()->assertSee('Checked ')->assertDontSee('Checking servers')->assertDontSee('http-equiv="refresh"', false);
     Queue::assertPushed(RunOperationJob::class, 2);
     expect(Inspection::query()->count())->toBe(2)->and(Operation::query()->where('server_id', $notReady->id)->count())->toBe(0);
 });
@@ -277,7 +274,7 @@ test('a server that was never inspected gets one inspection queued when the page
 test('a first inspection that failed is shown with its reason and is not tried again with every opening of the page', function (): void {
     $this->remote->unreachable = true;
 
-    $this->get(Urls::index())->assertOk()->assertSeeInOrder(['web-one', 'Inspection failed', 'Not inspected yet', 'None of the 3 accounts could be read'])->assertDontSee('http-equiv="refresh"', false);
+    $this->get(Urls::index())->assertOk()->assertSeeInOrder(['Could not be checked', 'web-one', 'None of the 3 accounts could be read'])->assertDontSee('http-equiv="refresh"', false);
     $this->get(Urls::index())->assertOk();
 
     expect(Operation::query()->count())->toBe(1)
@@ -321,8 +318,6 @@ test('the api overview queues the first inspection only for a token that may man
     $this->postJson("{$this->project}/adopt")->assertForbidden();
     $this->actingAs($member, 'web')->get(Urls::index())->assertOk();
     $this->actingAs($member, 'web')->post(Urls::to('inspect'))->assertRedirect();
-    $this->actingAs($member, 'web')->post(Urls::to('adopt-all'))->assertRedirect();
-    $this->actingAs($member, 'web')->post(Urls::to("servers/{$this->server->id}/adopt-all"))->assertNotFound();
 
     expect(Operation::query()->count())->toBe(0);
 });
@@ -369,7 +364,7 @@ test('inspect all asks every server the person may manage, one inspection per se
     expect(Operation::query()->whereIn('server_id', [$notReady->id, $foreign->id])->count())->toBe(0);
 });
 
-test('a key the inspection found in an account without a grant shows in the table of all servers and is adopted with one click', function (): void {
+test('a key the inspection found in an account without a grant is shown as the access it is, and can be adopted without changing the account', function (): void {
     ($this->inVito)('alice', sshaKey('alice'));
     $second = Server::factory()->create(['user_id' => $this->user->id, 'project_id' => $this->server->project_id, 'name' => 'web-two']);
     $vitoKey = $this->server->sshKey()['public_key'];
@@ -383,11 +378,9 @@ test('a key the inspection found in an account without a grant shows in the tabl
     $key = AccessKey::query()->sole();
     $page = $this->get(Urls::index())
         ->assertOk()
-        ->assertSeeInOrder(['web-one', 'Inspected', '2 unknown keys', 'web-two', 'Inspected', 'None'])
-        ->assertSeeInOrder(['alice', 'Found without a grant in 3 accounts.', 'Adopt all found (3)', 'web-one', 'root', 'There, not granted here', 'Adopt', 'shop', 'There, not granted here', 'Adopt', 'web-two', 'vito', 'There, not granted here', 'Adopt'])
-        ->assertDontSee('badge ok">Active', false);
+        ->assertSeeInOrder(['Unknown keys', 'web-one', '2 keys without a name', 'alice', 'web-one', 'root', 'shop', 'web-two', 'vito']);
 
-    expect(substr_count((string) $page->getContent(), 'There, not granted here</span>'))->toBe(3)
+    expect(substr_count((string) $page->getContent(), 'title="Take access away"'))->toBe(3)
         ->and(Overview::found(collect([$this->server, $second])))->toBe([
             'found' => [$key->id => [$this->server->id => ['root', 'shop'], $second->id => ['vito']]],
             'unknown' => [$this->server->id => 2, $second->id => 0],
@@ -395,7 +388,7 @@ test('a key the inspection found in an account without a grant shows in the tabl
         ->and(Grant::query()->count())->toBe(0);
 
     $before = [$this->remote->content($this->server, 'root'), $this->remote->content($this->server, 'shop')];
-    $this->post(Urls::to("servers/{$this->server->id}/adopt"), ['key_id' => $key->id, 'user' => 'root'])->assertSessionHas('ssh-access.status');
+    $this->manager->grant($this->user, $key, $this->server, 'root', adopt: true);
 
     $grant = Grant::query()->sole();
 
@@ -405,7 +398,8 @@ test('a key the inspection found in an account without a grant shows in the tabl
         ->and([$this->remote->content($this->server, 'root'), $this->remote->content($this->server, 'shop')])->toBe($before)
         ->and(Event::query()->where('action', 'grant.adopted')->count())->toBe(1);
 
-    $this->get(Urls::index())->assertOk()->assertSeeInOrder(['alice', 'Access to 1 account on 1 server, found without a grant in 2 accounts.', 'root', 'Active', 'shop', 'There, not granted here', 'vito', 'There, not granted here'])->assertSee('Adopt all found (2)');
+    // For who can log in, adopting makes no difference, and none is shown.
+    expect(substr_count((string) $this->get(Urls::index())->getContent(), 'title="Take access away"'))->toBe(3);
 });
 
 test('adopt all takes everything found over, per server or for the whole table, and changes no account', function (): void {
@@ -424,11 +418,12 @@ test('adopt all takes everything found over, per server or for the whole table, 
     $before = $files();
 
     // One server.
-    $this->post(Urls::to("servers/{$second->id}/adopt-all"))->assertSessionHas('ssh-access.status', fn (string $text): bool => str_starts_with($text, '1 key in accounts is taken over as grant.'));
+    Sanctum::actingAs($this->user, ['read', 'write']);
+    $this->postJson("api/projects/{$second->project_id}/servers/{$second->id}/ssh-access/inspection/adopt-all")->assertExactJson(['adopted' => 1]);
     expect(Grant::query()->pluck('server_id')->all())->toBe([$second->id]);
 
     // Everything the person may manage: not the server of somebody else's project, and never an unknown key or Vito's own.
-    $this->post(Urls::to('adopt-all'))->assertSessionHas('ssh-access.status', fn (string $text): bool => str_starts_with($text, '3 keys in accounts are taken over as grants.'));
+    $this->postJson("{$this->project}/adopt")->assertExactJson(['adopted' => 3]);
 
     expect(Grant::query()->orderBy('server_id')->orderBy('linux_user')->orderBy('key_id')->get()->map(fn (Grant $grant): array => [$grant->server_id, $grant->linux_user, $grant->key?->name, $grant->status])->all())->toBe([
         [$this->server->id, 'root', 'alice', Grant::ACTIVE],
@@ -441,8 +436,7 @@ test('adopt all takes everything found over, per server or for the whole table, 
         ->and(Overview::found(collect([$foreign]))['found'])->not->toBe([]);
 
     // Again: nothing left to take over.
-    $this->post(Urls::to('adopt-all'))->assertSessionHas('ssh-access.status', 'There was nothing to take over.');
-    $this->get(Urls::index())->assertOk()->assertDontSee('Adopt all found')->assertDontSee('badge warn">There, not granted here', false)->assertSee('1 unknown key');
+    $this->postJson("{$this->project}/adopt")->assertExactJson(['adopted' => 0]);
     expect(Grant::query()->count())->toBe(4);
 });
 
@@ -492,7 +486,7 @@ test('what vito\'s own records say about a key on a server is a hint and never b
     $key = tap(app(VitoSync::class)->run(), fn (VitoSync $sync) => expect($sync->hints())->toBe([AccessKey::query()->sole()->id => [$this->server->id, $second->id]]))
         ->hints();
 
-    $this->get(Urls::index())->assertOk()->assertSee("Vito's SSH Keys page lists it on this server.", false)->assertSee('Whether it is there shows once the server is inspected.');
+    $this->get(Urls::index())->assertOk()->assertSee('No access yet');
     expect(Grant::query()->count())->toBe(0);
 
     ($this->work)();
@@ -500,7 +494,8 @@ test('what vito\'s own records say about a key on a server is a hint and never b
     // Where the key really is decides: found in shop, not in root, whatever Vito's row says.
     $this->get(Urls::index())
         ->assertOk()
-        ->assertSeeInOrder(['alice', 'shop', 'There, not granted here', "Vito's SSH Keys page lists it on this server.", 'The last inspection did not find it in any account.'], false);
+        ->assertSeeInOrder(['alice', 'web-one', 'data-account="shop"'], false)
+        ->assertDontSee('data-account="root"', false);
 
     expect(Overview::found(collect([$this->server, $second]))['found'])->toBe([array_key_first($key) => [$this->server->id => ['shop']]])
         ->and($this->manager->adoptFound($this->user, $second))->toBe(0)
@@ -523,7 +518,7 @@ test('the tables of version 0.1.0 are brought up to date', function (): void {
     (new Plugin)->enable();
     ($this->inVito)('alice in vito', sshaKey('alice'));
 
-    $this->get(Urls::index())->assertOk()->assertSeeInOrder(['alice', 'In Vito&#039;s SSH keys as &quot;alice in vito&quot;'], false);
+    $this->get(Urls::index())->assertOk()->assertSeeInOrder(['alice', 'Olive Owner']);
 
     expect(Schema::hasColumn(SchemaManager::KEYS, 'vito_key_id'))->toBeTrue()->and(AccessKey::query()->sole()->vito_name)->toBe('alice in vito');
 });

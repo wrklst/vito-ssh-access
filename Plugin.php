@@ -54,18 +54,14 @@ class Plugin extends AbstractPlugin
             Route::get('/', [PageController::class, 'index']);
             Route::get('/summary', [PageController::class, 'summary']);
             Route::post('/inspect', [PageController::class, 'inspectAll']);
-            Route::post('/adopt-all', [PageController::class, 'adoptAll']);
-            Route::post('/servers/{server}/adopt-all', [PageController::class, 'adoptAll'])->whereNumber('server');
             Route::post('/keys', [PageController::class, 'addKey']);
             Route::post('/keys/{key}/delete', [PageController::class, 'deleteKey'])->whereNumber('key');
             Route::post('/keys/{key}/revoke-all', [PageController::class, 'revokeAll'])->whereNumber('key');
             Route::post('/keys/{key}/grants', [PageController::class, 'grantTo'])->whereNumber('key');
-            Route::post('/keys/{key}/adopt-all', [PageController::class, 'adoptKey'])->whereNumber('key');
             Route::post('/grants/{grant}/revoke', [PageController::class, 'revoke'])->whereNumber('grant');
             Route::post('/grants/{grant}/retry', [PageController::class, 'retry'])->whereNumber('grant');
             Route::post('/servers/{server}/grants', [PageController::class, 'grant'])->whereNumber('server');
             Route::post('/servers/{server}/inspect', [PageController::class, 'inspect'])->whereNumber('server');
-            Route::post('/servers/{server}/adopt', [PageController::class, 'adopt'])->whereNumber('server');
             Route::post('/servers/{server}/remove', [PageController::class, 'remove'])->whereNumber('server');
             Route::post('/servers/{server}/name', [PageController::class, 'name'])->whereNumber('server');
         });

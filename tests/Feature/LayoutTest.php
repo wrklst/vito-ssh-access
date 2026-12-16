@@ -14,10 +14,8 @@ use App\Vito\Plugins\Wrklst\VitoSshAccess\Models\Grant;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Models\Operation;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Plugin;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Remote\Runner;
-use App\Vito\Plugins\Wrklst\VitoSshAccess\Support\KeyBlocks;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Urls;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
 
@@ -58,14 +56,20 @@ beforeEach(function (): void {
     );
 });
 
+beforeEach(function (): void {
+    // The accounts of a line, each with what the page says about it.
+    $this->accounts = fn (DOMXPath $page, DOMNode $row): array => array_combine(
+        ($this->texts)($page, './/span[@data-account]/@data-account', $row),
+        ($this->texts)($page, './/span[@data-account]', $row),
+    );
+});
+
 afterEach(function (): void {
     sshaRemoveDirectory($this->remote->root);
 });
 
-test('servers are rows and never columns, however many there are', function (): void {
+test('a card per key, with a line only for the servers it has access to', function (): void {
     $this->manager->grant($this->user, $this->alice, $this->server, 'shop');
-    $columns = fn (DOMXPath $page): array => ($this->texts)($page, '//th[@scope="col"]');
-    $before = $columns(($this->document)());
 
     foreach (range(1, 25) as $number) {
         $server = Server::factory()->create(['user_id' => $this->user->id, 'project_id' => $this->server->project_id, 'name' => "node-{$number}"]);
@@ -73,21 +77,15 @@ test('servers are rows and never columns, however many there are', function (): 
     }
 
     $page = ($this->document)();
-    $after = $columns($page);
 
-    // 28 servers, and the page has the same columns as with three: no column belongs to a server.
-    expect($after)->toBe($before)
-        ->and(implode(' ', $after))->not->toContain('web-one')->not->toContain('node-')
-        ->and($page->query('//tr[@data-server-row]')->length)->toBe(28)
-        ->and($page->query('//tr[@data-key-server]', ($this->block)($page, $this->alice))->length)->toBe(4)
-        // Every table is one that takes the width of the page; nothing scrolls sideways in a box of its own.
-        ->and($page->query('//table[not(contains(@class, "list"))]')->length)->toBe(0)
-        ->and($page->query('//*[contains(concat(" ", @class, " "), " scroll ")]')->length)->toBe(0)
-        // The table of a key has two columns, whatever the number of servers.
-        ->and($page->query('.//thead//th', ($this->block)($page, $this->alice))->length)->toBe(2);
+    expect($page->query('//article[@data-key-block]')->length)->toBe(1)
+        ->and($page->query('.//li[@data-key-server]', ($this->block)($page, $this->alice))->length)->toBe(4)
+        ->and($page->query('//table')->length)->toBe(0)
+        // Nothing has to be done about any server, so none is listed for itself.
+        ->and($page->query('//article[@data-failed or @data-unknown]')->length)->toBe(0);
 });
 
-test('a key with grants on two servers shows two rows with the right users and states', function (): void {
+test('a key with access on two servers shows two lines with the right users and states', function (): void {
     $this->manager->grant($this->user, $this->alice, $this->server, 'shop');
     $this->manager->grant($this->user, $this->alice, $this->server, 'root');
     $this->remote->unreachable = true;
@@ -96,26 +94,21 @@ test('a key with grants on two servers shows two rows with the right users and s
 
     $page = ($this->document)();
     $block = ($this->block)($page, $this->alice);
-    $rows = $page->query('.//tr[@data-key-server]', $block);
+    $rows = $page->query('.//li[@data-key-server]', $block);
 
     expect($rows->length)->toBe(2)
         ->and($rows->item(0)->getAttribute('data-key-server'))->toBe((string) $this->server->id)
-        ->and(($this->texts)($page, './/th[@scope="row"]/a', $rows->item(0)))->toBe(['web-one'])
-        ->and($page->query('.//th[@scope="row"]/a', $rows->item(0))->item(0)->getAttribute('href'))->toBe(Urls::index(['server' => $this->server->id]))
-        ->and(($this->texts)($page, './/div[contains(@class, "grant")]/code', $rows->item(0)))->toBe(['root', 'shop'])
-        ->and(($this->texts)($page, './/span[contains(@class, "badge")]', $rows->item(0)))->toBe(['Active', 'Active'])
-        ->and(($this->texts)($page, './/button', $rows->item(0)))->toBe(['Revoke', 'Revoke'])
-        ->and(($this->texts)($page, './/th[@scope="row"]/a', $rows->item(1)))->toBe(['web-two'])
-        ->and(($this->texts)($page, './/div[contains(@class, "grant")]/code', $rows->item(1)))->toBe(['blog'])
-        ->and(($this->texts)($page, './/span[contains(@class, "badge")]', $rows->item(1)))->toBe(['Failed'])
-        ->and(($this->texts)($page, './/span[contains(@class, "error-text")]', $rows->item(1))[0])->toContain('could not be reached')
-        ->and(($this->texts)($page, './/button', $rows->item(1)))->toBe(['Revoke', 'Try again'])
-        ->and(($this->texts)($page, './/*[@data-key-summary]', $block))->toBe(['Access to 3 accounts on 2 servers.'])
+        ->and($page->query('.//span[@class="where"]/a', $rows->item(0))->item(0)->getAttribute('href'))->toBe(Urls::index(['server' => $this->server->id]))
+        // What simply works needs no words.
+        ->and(($this->accounts)($page, $rows->item(0)))->toBe(['root' => 'root', 'shop' => 'shop'])
+        ->and($page->query('.//button[@title="Take access away"]', $rows->item(0))->length)->toBe(2)
+        ->and(($this->accounts)($page, $rows->item(1)))->toBe(['blog' => 'blog could not be added Try again'])
+        ->and(($this->texts)($page, './/p[@class="why"]', $rows->item(1))[0])->toContain('could not be reached')
         ->and(($this->texts)($page, './/h3', $block))->toBe(['alice'])
-        ->and($block->textContent)->toContain('Added here')->toContain('alice@laptop')->toContain($this->alice->fingerprint)->toContain('ssh-ed25519');
+        ->and($block->textContent)->toContain('alice@laptop')->toContain($this->alice->fingerprint);
 });
 
-test('the states of a grant read as what they are: pending, missing, removal failed', function (): void {
+test('what is going on with an access is said where it is: adding, gone, not removed', function (): void {
     $this->manager->grant($this->user, $this->alice, $this->server, 'shop');
     $this->manager->grant($this->user, $this->alice, $this->server, 'root');
     $this->manager->grant($this->user, $this->alice, $this->second, 'blog');
@@ -132,21 +125,16 @@ test('the states of a grant read as what they are: pending, missing, removal fai
     $this->manager->grant($this->user, $this->alice, $this->third, 'root');
 
     $page = ($this->document)();
-    $rows = $page->query('.//tr[@data-key-server]', ($this->block)($page, $this->alice));
-    $states = fn (int $row): array => array_combine(
-        ($this->texts)($page, './/div[contains(@class, "grant")]/code', $rows->item($row)),
-        ($this->texts)($page, './/span[contains(@class, "badge")]', $rows->item($row)),
-    );
+    $rows = $page->query('.//li[@data-key-server]', ($this->block)($page, $this->alice));
 
     expect($rows->length)->toBe(3)
-        ->and($states(0))->toBe(['root' => 'Active', 'shop' => 'Missing'])
-        ->and(($this->texts)($page, './/button', $rows->item(0)))->toBe(['Revoke', 'Put the key back', 'Revoke'])
+        ->and(($this->accounts)($page, $rows->item(0)))->toBe(['root' => 'root', 'shop' => 'shop gone from the server Put back'])
         // web-three: on its way, nothing to press until the server answered.
-        ->and($states(1))->toBe(['root' => 'Pending'])
-        ->and(($this->texts)($page, './/button', $rows->item(1)))->toBe([])
-        ->and($states(2))->toBe(['blog' => 'Removal failed'])
-        ->and(($this->texts)($page, './/span[contains(@class, "error-text")]', $rows->item(2))[0])->toContain('could not be reached')
-        ->and(($this->texts)($page, './/button', $rows->item(2)))->toBe(['Try again']);
+        ->and(($this->accounts)($page, $rows->item(1)))->toBe(['root' => 'root adding…'])
+        ->and($page->query('.//button', $rows->item(1))->length)->toBe(0)
+        ->and(($this->accounts)($page, $rows->item(2)))->toBe(['blog' => 'blog could not be removed'])
+        ->and(($this->texts)($page, './/p[@class="why"]', $rows->item(2))[0])->toContain('could not be reached')
+        ->and($page->query('.//button', $rows->item(2))->length)->toBe(1);
 });
 
 test('a server on which the key has nothing is not a row, but is offered in the grant form with its own users only', function (): void {
@@ -159,10 +147,10 @@ test('a server on which the key has nothing is not a row, but is offered in the 
     $form = $page->query('.//form[@data-grant-form]', $block)->item(0);
     $options = fn (string $server): array => ($this->texts)($page, './/optgroup[@label="'.$server.'"]/option/@value', $form);
 
-    expect(($this->texts)($page, './/tr[@data-key-server]/th/a', $block))->toBe(['web-one'])
+    expect(($this->texts)($page, './/li[@data-key-server]//a', $block))->toBe(['web-one'])
         ->and($form->getAttribute('action'))->toBe(Urls::to("keys/{$this->alice->id}/grants"))
         ->and($form->getAttribute('method'))->toBe('POST')
-        ->and(($this->texts)($page, './/label', $form))->toBe(['Grant access'])
+        ->and(($this->texts)($page, './/label', $form))->toBe(['Server and Linux user'])
         ->and($page->query('.//select[@name="target" and @required and @data-grant-target]', $form)->length)->toBe(1)
         // The order of the list of servers, and per server the users Vito knows there and nobody else's.
         ->and(($this->texts)($page, './/optgroup/@label', $form))->toBe(['web-one', 'web-three', 'web-two'])
@@ -206,29 +194,27 @@ test('the grant form grants with one field or with two, and only a user of the c
     expect(Grant::query()->count())->toBe(2)->and(Operation::query()->where('type', Operation::GRANT)->count())->toBe(2);
 });
 
-test('a key with nothing anywhere still has its block with the grant form, and vito\'s own key is not offered for its server', function (): void {
+test('a key without any access has its card, and vito\'s own key is not offered for its server', function (): void {
     $vito = $this->manager->addKey($this->user, 'the panel', $this->server->sshKey()['public_key']);
 
     $page = ($this->document)();
     $alice = ($this->block)($page, $this->alice);
     $panel = ($this->block)($page, $vito);
 
-    expect(($this->texts)($page, './/*[@data-key-summary]', $alice))->toBe(['No access anywhere.'])
-        ->and($page->query('.//table', $alice)->length)->toBe(0)
+    expect($alice->textContent)->toContain('No access yet')
+        ->and($page->query('.//li', $alice)->length)->toBe(0)
         ->and(($this->texts)($page, './/form[@data-grant-form]//optgroup/@label', $alice))->toBe(['web-one', 'web-three', 'web-two'])
-        ->and(($this->texts)($page, './/button', $alice))->toBe(['Delete key', 'Grant'])
+        ->and(($this->texts)($page, './/button', $alice))->toBe(['Delete key', 'Give access'])
         // The login key of Vito for web-one can be granted elsewhere, never there.
         ->and(($this->texts)($page, './/form[@data-grant-form]//optgroup/@label', $panel))->toBe(['web-three', 'web-two'])
-        ->and($panel->textContent)->toContain('Not offered on web-one: there it is the key Vito itself logs in with');
+        ->and($panel->textContent)->toContain("Vito's own key on web-one.");
 
     $this->post(Urls::to("keys/{$vito->id}/grants"), ['target' => "{$this->server->id}:root"])->assertSessionHas('ssh-access.error');
     expect(Grant::query()->count())->toBe(0);
 });
 
-test('what an inspection found without a grant is a row of the key, adopted one by one or for the whole key', function (): void {
+test('access an inspection found is shown and taken away like any other, one by one or for the whole key', function (): void {
     $bob = $this->manager->addKey($this->user, 'bob', sshaKey('bob'));
-    $theirs = SshKey::query()->create(['user_id' => $this->user->id, 'name' => 'carol', 'public_key' => sshaKey('carol')]);
-    DB::table('server_ssh_keys')->insert(['server_id' => $this->third->id, 'ssh_key_id' => $theirs->id, 'status' => 'added', 'user' => 'root', 'created_at' => now(), 'updated_at' => now()]);
     $this->remote->put($this->server, 'root', sshaKey('alice')."\n".sshaKey('bob')."\n".sshaKey('stranger')."\n");
     $this->remote->put($this->server, 'shop', sshaKey('alice')."\n");
     $this->remote->put($this->second, 'blog', sshaKey('alice')."\n");
@@ -237,97 +223,70 @@ test('what an inspection found without a grant is a row of the key, adopted one 
 
     $page = ($this->document)();
     $block = ($this->block)($page, $this->alice);
-    $rows = $page->query('.//tr[@data-key-server]', $block);
-    $carol = ($this->block)($page, AccessKey::query()->where('name', 'carol')->sole());
+    $rows = $page->query('.//li[@data-key-server]', $block);
 
-    expect(($this->texts)($page, './/*[@data-key-summary]', $block))->toBe(['Access to 1 account on 1 server, found without a grant in 3 accounts.'])
-        ->and(($this->texts)($page, './/div[contains(@class, "found")]/code', $rows->item(0)))->toBe(['root', 'shop'])
-        ->and(($this->texts)($page, './/span[contains(@class, "badge")]', $rows->item(0)))->toBe(['There, not granted here', 'There, not granted here'])
-        ->and(($this->texts)($page, './/button', $rows->item(0)))->toBe(['Adopt', 'Adopt'])
-        // On web-two: a grant, and beside it another account the key is in without one.
-        ->and(($this->texts)($page, './/div[contains(@class, "grant")]/code', $rows->item(1)))->toBe(['root', 'blog'])
-        ->and(($this->texts)($page, './/span[contains(@class, "badge")]', $rows->item(1)))->toBe(['Active', 'There, not granted here'])
-        ->and(($this->texts)($page, './/header//button', $block))->toBe(['Adopt all found (3)', 'Revoke everywhere'])
-        ->and(($this->texts)($page, './/header//button', ($this->block)($page, $bob)))->toBe(['Adopt all found (1)', 'Delete key'])
-        ->and($this->get(Urls::index())->getContent())->toContain('Adopt all found (4)')
-        // Vito's record alone makes a row with the hint, and nothing to adopt.
-        ->and(($this->texts)($page, './/tr[@data-key-server]/th/a', $carol))->toBe(['web-three'])
-        ->and($carol->textContent)->toContain("Vito's SSH Keys page lists it on this server.")->toContain('did not find it in any account')->toContain("From Vito's SSH keys of Olive Owner")
-        ->and(($this->texts)($page, './/*[@data-key-summary]', $carol))->toBe(['No access anywhere.'])
-        ->and(($this->texts)($page, './/header//button', $carol))->toBe([]);
+    expect(($this->accounts)($page, $rows->item(0)))->toBe(['root' => 'root', 'shop' => 'shop'])
+        ->and(($this->accounts)($page, $rows->item(1)))->toBe(['blog' => 'blog', 'root' => 'root'])
+        ->and(($this->texts)($page, './/header//button', $block))->toBe(['Take all access away'])
+        ->and($page->query('.//header//form/@data-confirm', $block)->item(0)->textContent)->toContain('out of 4 accounts')
+        // Where it has access already, it is not offered a second time.
+        ->and(($this->texts)($page, './/optgroup[@label="web-two"]/option/@value', $block))->toBe(["{$this->second->id}:vito"]);
 
-    // The whole key: alice everywhere she was found, and nobody else.
-    $this->post(Urls::to("keys/{$this->alice->id}/adopt-all"))->assertRedirect(Urls::index())->assertSessionHas('ssh-access.status', fn (string $text): bool => str_starts_with($text, '3 keys in accounts are taken over'));
+    // One account, and nobody else's key in it.
+    $this->post(Urls::to("servers/{$this->server->id}/remove"), ['key_id' => $this->alice->id, 'user' => 'root'])->assertRedirect(Urls::index())->assertSessionHas('ssh-access.status');
+    expect($this->remote->content($this->server, 'root'))->toBe(sshaKey('bob')."\n".sshaKey('stranger')."\n")
+        ->and($this->remote->content($this->server, 'shop'))->toBe(sshaKey('alice')."\n");
 
-    expect(Grant::query()->orderBy('server_id')->orderBy('linux_user')->get()->map(fn (Grant $grant): array => [$grant->key_id, $grant->server_id, $grant->linux_user, $grant->status])->all())->toBe([
-        [$this->alice->id, $this->server->id, 'root', Grant::ACTIVE],
-        [$this->alice->id, $this->server->id, 'shop', Grant::ACTIVE],
-        [$this->alice->id, $this->second->id, 'blog', Grant::ACTIVE],
-        [$this->alice->id, $this->second->id, 'root', Grant::ACTIVE],
-    ])
-        ->and($this->remote->content($this->server, 'root'))->toBe(sshaKey('alice')."\n".sshaKey('bob')."\n".sshaKey('stranger')."\n");
+    // One that does not get through says so, and can be pressed again.
+    $this->remote->unreachable = true;
+    $this->post(Urls::to("servers/{$this->server->id}/remove"), ['key_id' => $this->alice->id, 'user' => 'shop']);
+    $this->remote->unreachable = false;
+    $page = ($this->document)();
+    $row = $page->query('.//li[@data-key-server]', ($this->block)($page, $this->alice))->item(0);
+    expect(($this->accounts)($page, $row))->toBe(['shop' => 'shop could not be removed'])
+        ->and($page->query('.//button', $row)->length)->toBe(1);
 
-    $this->post(Urls::to('keys/999999/adopt-all'))->assertNotFound();
+    // Given here after the inspection had read it, then taken away: nothing of it is left to see.
+    $this->manager->grant($this->user, $bob, $this->server, 'root', adopt: true);
+    $this->manager->revoke($this->user, Grant::query()->where('key_id', $bob->id)->sole()->load('key', 'server'));
+    expect(($this->block)(($this->document)(), $bob)->textContent)->toContain('No access yet');
+    $this->remote->put($this->server, 'root', sshaKey('bob')."\n".sshaKey('stranger')."\n");
+
+    // The whole key, wherever its access came from.
+    $this->post(Urls::to("keys/{$this->alice->id}/revoke-all"))->assertRedirect(Urls::index())->assertSessionHas('ssh-access.status', fn (string $text): bool => str_contains($text, 'out of 3 accounts'));
+    expect($this->remote->content($this->server, 'shop'))->toBe('')
+        ->and($this->remote->content($this->second, 'blog'))->toBe('')
+        ->and($this->remote->content($this->second, 'root'))->toBe('')
+        ->and($this->remote->content($this->server, 'root'))->toBe(sshaKey('bob')."\n".sshaKey('stranger')."\n")
+        ->and(Grant::query()->count())->toBe(0)
+        ->and($bob->exists)->toBeTrue()
+        ->and((string) $this->get(Urls::index())->getContent())->toContain('No access yet');
 });
 
-test('the servers have a list of their own with the state of their inspection, their unknown keys and their grants', function (): void {
+test('a server is only listed for itself when there is something to do about it', function (): void {
     Queue::fake();
     $this->remote->put($this->server, 'root', sshaKey('stranger')."\n".sshaKey('another')."\n");
-    $notReady = Server::factory()->create(['user_id' => $this->user->id, 'project_id' => $this->server->project_id, 'name' => 'web-new', 'status' => ServerStatus::INSTALLING]);
 
     // Opening the page queues the first inspections. One of them gets through, one fails, one still waits.
-    $this->get(Urls::index())->assertOk();
+    $this->get(Urls::index())->assertOk()->assertSee('Checking servers…');
     $run = fn (Server $server) => app()->call([new RunOperationJob(Operation::query()->where('server_id', $server->id)->sole()->id), 'handle']);
     $run($this->server);
     $this->remote->unreachable = true;
     $run($this->second);
     $this->remote->unreachable = false;
-    Grant::query()->create(['key_id' => $this->alice->id, 'server_id' => $this->server->id, 'linux_user' => 'shop', 'status' => Grant::ACTIVE]);
 
     $page = ($this->document)();
-    $list = $page->query('//section[@data-server-list]')->item(0);
-    $row = fn (Server $server): DOMNode => $page->query('.//tr[@data-server-row="'.$server->id.'"]', $list)->item(0);
-    $cell = fn (Server $server, string $label): string => ($this->texts)($page, './/td[@data-label="'.$label.'"]', $row($server))[0];
+    $unknown = $page->query('//article[@data-unknown]')->item(0);
+    $failed = $page->query('//article[@data-failed]')->item(0);
 
-    expect(($this->texts)($page, './/thead//th', $list))->toBe(['Server', 'Inspection', 'Unknown keys', 'Grants', 'Inspect'])
-        // "Inspect all servers" is there once, at the head of the list.
-        ->and(($this->texts)($page, '//button[normalize-space()="Inspect all servers"]'))->toHaveCount(1)
-        ->and(($this->texts)($page, './/div[contains(@class, "section-head")]//button', $list))->toBe(['Inspect all servers'])
-        ->and(($this->texts)($page, './/tbody//th/a', $list))->toBe(['web-new', 'web-one', 'web-three', 'web-two'])
-        ->and($page->query('.//div[contains(@class, "section-head")]//form', $list)->item(0)->getAttribute('action'))->toBe(Urls::to('inspect'))
-        ->and($cell($this->server, 'Inspection'))->toStartWith('Inspected ')
-        ->and($cell($this->server, 'Unknown keys'))->toBe('2 unknown keys')
-        ->and($page->query('.//td[@data-label="Unknown keys"]/a', $row($this->server))->item(0)->getAttribute('href'))->toBe(Urls::index(['server' => $this->server->id]))
-        ->and($cell($this->server, 'Grants'))->toBe('1')
-        ->and($page->query('.//form', $row($this->server))->item(0)->getAttribute('action'))->toBe(Urls::to("servers/{$this->server->id}/inspect"))
-        ->and(($this->texts)($page, './/button', $row($this->server)))->toBe(['Inspect now'])
-        ->and($cell($this->second, 'Inspection'))->toContain('Inspection failed')->toContain('Not inspected yet')->toContain('None of the 3 accounts could be read')
-        ->and($cell($this->second, 'Unknown keys'))->toBe('–')
-        ->and($cell($this->second, 'Grants'))->toBe('0')
-        ->and($cell($this->third, 'Inspection'))->toContain('Inspection waits for its turn')
-        ->and($page->query('.//button[@disabled]', $row($this->third))->length)->toBe(1)
-        // Nothing can be asked of a server that is not ready.
-        ->and($cell($notReady, 'Inspection'))->toBe('Not inspected yet')
-        ->and($page->query('.//form', $row($notReady))->length)->toBe(0)
-        // The line above the keys tells in short how the servers stand, and leads to the list.
-        ->and(($this->texts)($page, '//*[@data-server-summary]')[0])->toContain('4 servers, 4 to look at')->toContain('last inspection')
-        ->and($page->query('//*[@data-server-summary]/a[@href="#servers"]')->length)->toBe(1)
-        ->and($page->query('//section[@data-server-list]//*[@id="servers"]')->length)->toBe(1);
+    expect(($this->texts)($page, './/li', $unknown))->toBe(['web-one 2 keys without a name Show'])
+        ->and($page->query('.//a', $unknown)->item(0)->getAttribute('href'))->toBe(Urls::index(['server' => $this->server->id]))
+        ->and(($this->texts)($page, './/li', $failed))->toHaveCount(1)
+        ->and($failed->textContent)->toContain('web-two')->toContain('None of the 3 accounts could be read')->not->toContain('web-three')
+        ->and($page->query('.//form', $failed)->item(0)->getAttribute('action'))->toBe(Urls::to("servers/{$this->second->id}/inspect"));
 
-    // "Inspect now" in the list comes back to the list.
     $this->post(Urls::to("servers/{$this->second->id}/inspect"))->assertRedirect(Urls::index());
     expect(Operation::query()->where('server_id', $this->second->id)->where('status', Operation::QUEUED)->count())->toBe(1);
-});
-
-test('the keys come first and the list of servers after them, with a line above the keys that leads there', function (): void {
-    $this->manager->grant($this->user, $this->alice, $this->server, 'shop');
-    $html = (string) $this->get(Urls::index())->assertOk()->getContent();
-    $page = ($this->document)();
-
-    expect(strpos($html, 'data-server-summary'))->toBeLessThan(strpos($html, 'data-key-block'))
-        ->and(strpos($html, 'data-key-block'))->toBeLessThan(strpos($html, 'data-server-list'))
-        ->and(($this->texts)($page, '//*[@data-server-summary]')[0])->toContain('3 servers')->toContain('last inspection')->not->toContain('to look at')
-        ->and(($this->texts)($page, '//h2'))->toBe(['Keys', 'Servers', 'Add a key']);
 });
 
 test('the filter narrows the blocks by key, owner, fingerprint or server, on the server and for the script', function (): void {
@@ -336,23 +295,28 @@ test('the filter narrows the blocks by key, owner, fingerprint or server, on the
     $this->manager->grant($this->user, $this->alice, $this->server, 'shop');
     $this->manager->grant($this->user, $bob, $this->second, 'blog');
 
+    // With a handful of keys there is nothing to search.
+    expect(($this->document)()->query('//form[@data-filter-form]')->length)->toBe(0);
+    foreach (range(1, 6) as $number) {
+        $this->manager->addKey($this->user, "zz {$number}", sshaKey("zz{$number}"));
+    }
+    $few = fn (array $names): array => array_values(array_filter($names, fn (string $name): bool => ! str_starts_with($name, 'zz ')));
+
     $page = ($this->document)();
     $deploy = AccessKey::query()->where('name', 'ci deploy')->sole();
     $form = $page->query('//form[@data-filter-form]')->item(0);
-    $shown = fn (array $query): array => ($this->texts)(($this->document)($query), '//article[@data-key-block]//h3');
+    $shown = fn (array $query): array => $few(($this->texts)(($this->document)($query), '//article[@data-key-block]//h3'));
 
     // What the script works on, and what the form sends where it does not run.
     expect($form->getAttribute('method'))->toBe('GET')
         ->and($form->getAttribute('role'))->toBe('search')
         ->and($page->query('.//input[@type="search" and @name="q" and @data-filter-input and @id="filter"]', $form)->length)->toBe(1)
-        ->and(($this->texts)($page, './/label[@for="filter"]', $form))->toBe(['Filter keys by name, owner, fingerprint or server'])
+        ->and(($this->texts)($page, './/label[@for="filter"]', $form))->toBe(['Search by key, owner or server'])
         ->and($page->query('.//button[@type="submit" and @data-filter-submit]', $form)->length)->toBe(1)
-        ->and($page->query('//*[@data-filter-count and @role="status"]')->length)->toBe(1)
         ->and($page->query('//*[@data-filter-empty and @hidden]')->length)->toBe(1)
-        ->and($page->query('//article[@data-key-block and @data-search]')->length)->toBe(3)
+        ->and($page->query('//article[@data-key-block and @data-search]')->length)->toBe(9)
         ->and(($this->block)($page, $this->alice)->getAttribute('data-search'))->toContain('alice')->toContain('web-one')->toContain(mb_strtolower($this->alice->fingerprint))->not->toContain('web-two')
-        ->and(($this->block)($page, $deploy)->getAttribute('data-search'))->toContain('ci deploy')->toContain('carla coder')
-        ->and(($this->texts)($page, '//*[@data-filter-count]'))->toBe(['3 keys.']);
+        ->and(($this->block)($page, $deploy)->getAttribute('data-search'))->toContain('ci deploy')->toContain('carla coder');
 
     // Sent to the server, as without the script.
     expect($shown([]))->toBe(['alice', 'bob', 'ci deploy'])
@@ -366,15 +330,10 @@ test('the filter narrows the blocks by key, owner, fingerprint or server, on the
 
     $filtered = ($this->document)(['q' => 'web-two']);
 
-    expect(($this->texts)($filtered, '//*[@data-filter-count]'))->toBe(['1 of 3 keys match "web-two".'])
-        ->and($filtered->query('//input[@data-filter-input]')->item(0)->getAttribute('value'))->toBe('web-two')
-        // What is done from a narrowed page comes back to it; the list of servers is not narrowed.
+    expect($filtered->query('//input[@data-filter-input]')->item(0)->getAttribute('value'))->toBe('web-two')
+        // What is done from a narrowed page comes back to it.
         ->and($filtered->query('//article[@data-key-block]//form[@data-grant-form]')->item(0)->getAttribute('action'))->toBe(Urls::to("keys/{$bob->id}/grants", ['q' => 'web-two']))
-        ->and($filtered->query('//tr[@data-server-row]')->length)->toBe(3)
         ->and(($this->texts)(($this->document)(['q' => 'nobody']), '//*[@data-filter-empty and not(@hidden)]')[0])->toStartWith('No key matches.');
 
     $this->post(Urls::to("keys/{$bob->id}/grants", ['q' => 'web-two']), ['target' => "{$this->second->id}:root"])->assertRedirect(Urls::index(['q' => 'web-two']));
-
-    expect(KeyBlocks::summary(4, 3, 2))->toBe('Access to 4 accounts on 3 servers, found without a grant in 2 accounts.')
-        ->and(KeyBlocks::summary(0, 0, 1, 2))->toBe('Found without a grant in 1 account, 2 grants on servers you cannot see here.');
 });

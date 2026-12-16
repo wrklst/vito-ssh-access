@@ -7,32 +7,25 @@
 <body>
 <main>
     <div class="head">
-        <div>
-            <h1>SSH Access</h1>
-            <p class="muted" style="margin-top:4px">Who asked for what, and how the server answered. Newest first.</p>
-        </div>
+        <h1>History</h1>
+        <div class="actions"><a class="btn" href="{{ Urls::index($keep) }}">Back</a></div>
     </div>
 
     {!! $notices !!}
 
-    <nav class="tabs" aria-label="Views">
-        <a href="{{ Urls::index($keep) }}">Keys and servers</a>
-        <a href="{{ Urls::index(['view' => 'audit'] + $keep) }}" aria-current="page">Audit trail</a>
-    </nav>
-
-    <div class="card scroll">
+    <div class="card scroll block">
         @if ($events->isEmpty())
             <p class="empty muted">Nothing has happened yet.</p>
         @else
             <table>
-                <thead><tr><th scope="col">When</th><th scope="col">Who</th><th scope="col">What</th><th scope="col">Key</th><th scope="col">Where</th><th scope="col">Detail</th></tr></thead>
+                <thead><tr><th scope="col">When</th><th scope="col">Who</th><th scope="col">What</th><th scope="col">Key</th><th scope="col">Where</th><th scope="col"></th></tr></thead>
                 <tbody>
                 @foreach ($events as $event)
                     <tr>
-                        <td style="white-space:nowrap" title="{{ $event->created_at?->diffForHumans() }}">{{ $event->created_at?->format('Y-m-d H:i:s') }}</td>
+                        <td style="white-space:nowrap" title="{{ $event->created_at?->toDateTimeString() }} UTC">{{ $event->created_at?->format('Y-m-d H:i') }}</td>
                         <td>{{ $event->user_name ?? '–' }}</td>
                         <td>{{ $event->label() }}</td>
-                        <td>{{ $event->key_name }}<div class="muted small mono">{{ $event->fingerprint }}</div></td>
+                        <td title="{{ $event->fingerprint }}">{{ $event->key_name }}</td>
                         <td>
                             @if ($event->server_name)
                                 <code>{{ $event->linux_user }}</code> on {{ $event->server_name }}

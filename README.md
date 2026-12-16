@@ -22,8 +22,8 @@ and Linux user, and does not use Vito's table for them.
   under Vito's name for it and with its owner, without anybody typing it again; a key added in Vito later follows
   the next time the list is shown. See [Vito's own keys](#vitos-own-keys).
 - **What is already on the servers shows by itself.** A server that was never inspected is inspected once when the
-  page is opened, in the queue, and "Inspect all servers" reads them all again. A key that is found in an account
-  without a grant shows in the table as "There, not granted here", with "Adopt" beside it.
+  page is opened, in the queue, and "Check servers" reads them all again. A key that is found in an account is shown
+  as the access it is, whoever put it there, and is taken away with the same click.
 - **Grants.** A grant lets one key log in as one Linux user of one server: root, the SSH user of the server, or the
   user of a site. Only accounts Vito knows for that server can be chosen. A grant is *pending* until the server
   confirmed the key, then *active*; *failed* with the reason when the key could not be put into the account;
@@ -39,14 +39,15 @@ and Linux user, and does not use Vito's table for them.
   account, what each key is:
   - *Granted*: the books have a grant for it.
   - *No grant*: the key is known here by name but has no grant for this account, for example what Vito's own page
-    left behind. It can be taken over as a grant, which changes nothing on the server, or removed from the account.
+    left behind. The page shows it like any other access. The API tells the two apart and can take it over as a grant,
+    which changes nothing on the server; from then on it is noticed when the key disappears.
   - *Unknown*: nobody gave the key a name here. It is shown by fingerprint, comment and options only. It can be
     given a name, which makes it a key without a grant; nothing unknown is ever removed directly. Where Vito's own
     SSH Keys page has a name for the key, that name is shown as a hint.
   - *Vito's own key*: the key Vito itself logs in to the server with. It is shown, and never granted, revoked,
     removed or offered for any of it: without it Vito and this plugin would be locked out.
   - *Missing*: a grant that was active whose key is no longer in the account. It can be put back.
-- **Audit trail.** Who asked for what, when, and how the server answered. Entries keep the names as they were, so
+- **History.** Who asked for what, when, and how the server answered. Entries keep the names as they were, so
   the trail stays readable after a key, a user or a server is gone.
 
 Nothing is removed that nobody asked to remove, and reading the accounts changes nothing.
@@ -64,58 +65,36 @@ it again changes nothing, and Vito's table is never written to.
   and is from then on a key of the plugin alone: its access is taken away by revoking it, and it can be deleted
   here once it has no grant left. Keys on servers are never removed because a row disappeared somewhere.
 - A key of Vito that does not pass the plugin's checks, because it has options in front, a type OpenSSH no longer
-  accepts, or a comment with other characters, is listed below the table as **"Known to Vito, cannot be used here"**
-  with the reason. It is not changed in Vito and not offered here.
+  accepts, or a comment with other characters, cannot be used here. The API lists it with the reason
+  (`unusable_vito_keys`); the page leaves it out.
 - A key Vito itself logs in to a server with stays out of everything on that server, also when somebody put it on
   Vito's SSH Keys page.
 - **Vito's record of where a key was deployed is a hint, nothing more.** Vito keeps one row per key and server and
-  overwrites its Linux user, so the account is not read from it at all. A cell without a grant and without a find
-  says "Vito's SSH Keys page lists it on this server", and whether the last inspection found the key. No grant is
-  ever made from Vito's record: what is in the accounts, only an inspection tells.
+  overwrites its Linux user, so the account is not read from it at all and the page does not show it. What is in the
+  accounts, only an inspection tells.
 
 ## Where it is
 
-- **SSH Access** in Vito's main navigation (a key icon) opens the page for all servers. See
-  [The page of all servers](#the-page-of-all-servers).
-- **SSH Access** in the menu of a server, next to Vito's "SSH Keys", and the name of a server in the table open the
-  page of that server: its grants, "Inspect now" with what is in the accounts, and its last operations.
-- **Audit trail** is a tab of the page.
+- **SSH Access** in Vito's main navigation (a key icon) opens all keys.
+- **SSH Access** in the menu of a server, next to Vito's "SSH Keys", and the name of a server on a card open that
+  server.
 - The same page is at `/ssh-access` on its own, and behind "SSH Access" on the Features page of every server.
 
-### The page of all servers
+**All keys.** One card per key, with one line per server it has access to and the Linux users there, each with a × that
+takes that access away. "Give access" at the end of a card asks for a server and one of its Linux users. The menu (⋯)
+has the fingerprint and "Take all access away", or "Delete key" for a key without access. "Add key" is at the top.
 
-Nothing on it scrolls sideways, whatever the number of servers: servers are rows, never columns.
+What works says nothing more. Only when something is going on or went wrong, it is said at the account: "adding…",
+"could not be added" with the reason and "Try again", "gone from the server" with "Put back". A server is listed for
+itself only when it could not be checked or when there are keys on it nobody has a name for. With more than eight keys
+there is a search box for keys, owners, fingerprints and servers.
 
-1. **At the top**: "Adopt all found" for everything the last inspections found without a grant, and one line on the
-   servers, such as "30 servers, 2 to look at · last inspection 5 minutes ago", which leads to their list.
-2. **Keys**, one block per key, below each other, with a filter box above them.
-   - The head of a block: the key's name, where it comes from (Vito's name and owner, or "Added here"), its type and
-     fingerprint, and one line such as "Access to 4 accounts on 3 servers, found without a grant in 2 accounts."
-     Beside it "Adopt all found" for this key, and "Revoke everywhere" or "Delete key".
-   - Below it **one row per server on which the key has anything**: the name of the server, which leads to its
-     page, and the Linux users there. A granted user has its state (Active, Pending, Failed with the reason,
-     Missing when the last inspection did not find the key, Removing, Removal failed with the reason) and
-     "Revoke", "Try again" or "Put the key back". An account in which the last inspection found the key without a
-     grant reads "There, not granted here" with "Adopt". Where only Vito's own records list the key on a server,
-     the row says so.
-   - Servers on which the key has nothing are not listed. The block ends with **"Grant access"**: choose a server,
-     then one of the Linux users Vito knows on that server. A server whose login key for Vito this key is, is not
-     offered, and the block says so.
-   - A key with nothing anywhere is its head and "Grant access".
-3. **Servers**, one row per server, after the keys: when it was last inspected, whether an inspection waits, runs
-   or failed, with the reason, how many keys in its accounts nobody has a name for (a link to the page of the
-   server), how many grants it has, and "Inspect now". "Inspect all servers" is at the head of this list. The
-   servers come after the keys because with many servers their list is long, and who has access is what the page
-   is opened for.
-4. **Known to Vito, cannot be used here** and **Add a key**.
+**One server.** One card per Linux user with the keys that may log in as that user. An unknown key can be given a name
+there; after that it is a key like the others and can be taken away.
 
-The **filter** narrows the blocks to the keys that have every word typed: in their name, their name and owner in
-Vito, their comment, type or fingerprint, or in the name of a server they have something on. It works while typing;
-where the page's script does not run, it is a form that the server answers with the same blocks. In the same way
-"Grant access" is one list of "server: user" entries without the script and two lists, the server and then its
-users, with it. Every action on the page is a plain form.
+**History** lists what was done, by whom, and how the server answered.
 
-On a narrow window the cells of a row stand below each other.
+Every action on the page is a plain form and works without the page's script.
 
 Vito has no hook for plugins to add navigation. The entries are put in place by a small script that the plugin adds
 to Vito's pages; the page then opens in a frame inside Vito's layout. Set `ssh-access.vito_navigation` to `false`
@@ -251,8 +230,8 @@ The work on the servers runs in Vito's `ssh` queue, like Vito's own.
 - A person is one key. Somebody with two keys is two entries, "alice laptop" and "alice desktop". A key cannot be
   renamed; delete it and add it again while it has no grants.
 - Nothing expires by itself, and after the first inspection nothing is inspected on a schedule: what somebody
-  changes on a server by hand is seen at the next "Inspect all servers" or "Inspect now".
-- A first inspection that failed is not repeated by itself; the table says so with the reason, and "Inspect all
+  changes on a server by hand is seen at the next "Check servers" or "Check server".
+- A first inspection that failed is not repeated by itself; the page says so with the reason, and "Check
   servers" tries again.
 - Vito's own "SSH Keys" page keeps working beside the plugin and knows nothing of it. What is deployed there shows
   up at the next inspection as a key "there, not granted here"; what is granted here does not show up in Vito.

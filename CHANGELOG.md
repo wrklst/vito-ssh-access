@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.0
+
+- **The pages were redone**, in the same look as Docker Overview 0.4: one card per key, one line per server with the
+  Linux users there, and a × at each that takes the access away. The page of a server has one card per Linux user.
+- Access is access: a key an inspection found in an account is shown and taken away like one that was given here. The
+  distinction and "Adopt" are gone from the page; the API still has both.
+- "Take all access away" also takes the key out of accounts it was only found in.
+- Gone from the page, because it looked like work where there is none: the list of servers, counts, "Active" at every
+  entry, hints from Vito's own records, keys of Vito that cannot be used here, the last operations of a server. A server
+  is only listed when it could not be checked or has unknown keys.
+- Fixed: after an access was taken away, an inspection from before still listed the key in that account as found.
+
 ## 0.3.0
 
 The page of all servers is laid out by key. With many servers the table of keys against servers had to be scrolled

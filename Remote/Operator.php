@@ -145,6 +145,12 @@ class Operator
         }
 
         $grant->delete();
+
+        // What an earlier inspection read would show the key as if it still had access.
+        if ($key !== null) {
+            $this->forgetInInspection($server, $grant->linux_user, $key->material);
+        }
+
         Event::record('revoke.done', $this->asker($operation), $key, $server, $grant->linux_user, $words);
         $this->finish($operation, true, $words);
     }

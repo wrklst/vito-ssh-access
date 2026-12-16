@@ -6,7 +6,6 @@ use App\Http\Controllers\Controller;
 use App\Models\Server;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\Manager;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\Refused;
-use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\VitoKeys;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\VitoSync;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Database\SchemaManager;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Models\AccessKey;
@@ -39,7 +38,7 @@ class PageController extends Controller
         app(SchemaManager::class)->ensureInstalled();
         $this->manager->forgetDeletedServers();
         // What Vito's own SSH Keys page has is in the list without anybody typing it again.
-        $sync = app(VitoSync::class)->run();
+        app(VitoSync::class)->run();
 
         $servers = $this->servers($request);
 
@@ -64,7 +63,8 @@ class PageController extends Controller
 
         $manageable = $servers->mapWithKeys(fn (Server $server): array => [$server->id => $this->canManage($request, $server)])->all();
         $grants = Overview::grants($ids);
-        $blocks = KeyBlocks::build(AccessKey::query()->orderBy('name')->get(), $servers, $manageable, $grants, $found['found'], $sync->hints(), $elsewhere->all());
+        $busy = $open->pluck('grant_id')->filter()->flip()->all();
+        $blocks = KeyBlocks::build(AccessKey::query()->orderBy('name')->get(), $servers, $manageable, $grants, $found['found'], $elsewhere->all(), Overview::missing($servers), $busy, Overview::removals($ids));
         $query = self::text($request, 'q');
 
         return $this->page($request, 'overview', [
@@ -74,17 +74,11 @@ class PageController extends Controller
             'keyCount' => count($blocks),
             'query' => trim($query),
             'manageable' => $manageable,
-            'busy' => $open->pluck('grant_id')->filter()->flip(),
             'working' => $open->isNotEmpty(),
             'states' => Overview::inspectionStates($servers),
             'inspecting' => $open->filter(fn (Operation $operation): bool => $operation->type === Operation::INSPECT)->pluck('server_id')->flip(),
-            // Grants the server had confirmed whose key the last inspection did not find.
-            'missing' => Overview::missing($servers),
-            'grantCounts' => Grant::query()->whereIn('server_id', $ids)->selectRaw('server_id, count(*) as number')->groupBy('server_id')->pluck('number', 'server_id'),
             // Per server, the keys in its accounts that nobody has a name for.
             'unknown' => $found['unknown'],
-            'adoptable' => array_sum(array_column($blocks, 'adoptable')),
-            'unusable' => $sync->unusable(),
         ]);
     }
 
@@ -97,18 +91,9 @@ class PageController extends Controller
             'server' => $server,
             'manageable' => $this->canManage($request, $server),
             'inspection' => $inspection,
-            'stale' => Overview::inspectionIsStale($server, $inspection),
-            'accounts' => Overview::inspection($server, $inspection),
-            'users' => $server->getSshUsers(),
-            'grants' => Grant::query()->where('server_id', $server->id)->with('key')->orderBy('linux_user')->get(),
-            // A key Vito itself logs in to this server with is not offered for a grant, whatever it is called here.
-            'keys' => AccessKey::query()->orderBy('name')->get()->reject(fn (AccessKey $key): bool => VitoKeys::isOwn($server, $key->material))->values(),
-            'busy' => $open->pluck('grant_id')->filter()->flip(),
+            'failure' => Overview::inspectionStates(collect([$server]))[$server->id]['error'],
+            'accounts' => Overview::accounts($server, $inspection, $open->pluck('grant_id')->filter()->flip()->all()),
             'inspecting' => $open->contains(fn (Operation $operation): bool => $operation->type === Operation::INSPECT),
-            'operations' => Operation::query()->where('server_id', $server->id)->orderByDesc('id')->limit(15)->get(),
-            'foundHere' => array_sum(array_map(fn (array $byServer): int => count($byServer[$server->id] ?? []), Overview::found(collect([$server]))['found'])),
-            'keyNames' => AccessKey::query()->pluck('name', 'id'),
-            'vitoKeys' => count(VitoKeys::own($server)),
             'working' => $open->isNotEmpty(),
         ]);
     }
@@ -150,7 +135,8 @@ class PageController extends Controller
     }
 
     /**
-     * Revoke every grant of a key on the servers the person may manage.
+     * Take a key out of every account it has access to on the servers the person may manage, whether it was given
+     * that access here or an inspection found it there.
      */
     public function revokeAll(Request $request, int $key): RedirectResponse
     {
@@ -176,7 +162,20 @@ class PageController extends Controller
             }
         }
 
-        return $this->back($request, "Revoking {$started} ".Str::plural('grant', $started)." of \"{$key->name}\"."
+        $found = Overview::found($servers->values())['found'][$key->id] ?? [];
+
+        foreach ($found as $serverId => $users) {
+            foreach ($users as $user) {
+                try {
+                    $this->manager->remove($request->user(), $key, $servers[$serverId], $user);
+                    $started++;
+                } catch (Refused) {
+                    // Already being taken out, or an account Vito no longer lists.
+                }
+            }
+        }
+
+        return $this->back($request, "\"{$key->name}\" is taken out of {$started} ".Str::plural('account', $started).'.'
             .($skipped > 0 ? " {$skipped} on servers you cannot manage ".($skipped === 1 ? 'was' : 'were').' left as '.($skipped === 1 ? 'it is' : 'they are').'.' : ''));
     }
 
@@ -191,14 +190,6 @@ class PageController extends Controller
 
             return "\"{$key->name}\" is on its way to {$user} on {$server->name}. This page refreshes until the server confirmed it.";
         });
-    }
-
-    /**
-     * Take one key over as grants wherever the last inspections found it without one.
-     */
-    public function adoptKey(Request $request, int $key): RedirectResponse
-    {
-        return $this->adoptAll($request, null, $key);
     }
 
     /**
@@ -280,39 +271,6 @@ class PageController extends Controller
             .($left > 0 ? " {$left} ".($left === 1 ? 'is' : 'are').' not ready and '.($left === 1 ? 'was' : 'were').' left out.' : ''));
     }
 
-    /**
-     * Take everything over as grants that the last inspections found without one: on one server, or on all the
-     * person may manage, and for one key or for all.
-     */
-    public function adoptAll(Request $request, ?int $server = null, ?int $key = null): RedirectResponse
-    {
-        app(SchemaManager::class)->ensureInstalled();
-
-        $only = $key === null ? null : AccessKey::query()->findOrFail($key);
-
-        $servers = $server === null
-            ? $this->servers($request)->filter(fn (Server $server): bool => $this->canManage($request, $server))
-            : collect([$this->manageableServer($request, $server)]);
-        $adopted = $servers->sum(fn (Server $server): int => $this->manager->adoptFound($request->user(), $server, $only));
-
-        return $this->back($request, $adopted === 0
-            ? 'There was nothing to take over.'
-            : "{$adopted} ".Str::plural('key', $adopted).' in accounts '.($adopted === 1 ? 'is' : 'are').' taken over as '.Str::plural('grant', $adopted).'. Nothing changes on the servers; they only confirm the keys.');
-    }
-
-    public function adopt(Request $request, int $server): RedirectResponse
-    {
-        $server = $this->manageableServer($request, $server);
-        $key = AccessKey::query()->findOrFail($request->integer('key_id'));
-
-        return $this->attempt($request, function () use ($request, $server, $key): string {
-            $user = self::text($request, 'user');
-            $this->manager->grant($request->user(), $key, $server, $user, adopt: true);
-
-            return "\"{$key->name}\" in {$user} is taken over as a grant. Nothing changes on the server; it only confirms the key.";
-        });
-    }
-
     public function remove(Request $request, int $server): RedirectResponse
     {
         $server = $this->manageableServer($request, $server);
@@ -333,7 +291,7 @@ class PageController extends Controller
         return $this->attempt($request, function () use ($request, $server): string {
             $key = $this->manager->nameFound($request->user(), $server, self::text($request, 'user'), self::text($request, 'fingerprint'), self::text($request, 'name'));
 
-            return "The key is now known as \"{$key->name}\". It can be taken over as a grant or removed.";
+            return "The key is now known as \"{$key->name}\". Its access can be taken away now.";
         });
     }
 
@@ -377,6 +335,7 @@ class PageController extends Controller
             'embed' => $embed,
             'keep' => $keep,
             'canAddKeys' => $this->canAddKeys($request),
+            'account' => "{$views}/account.blade.php",
             // The parts every view shares are read from their files as well. Views are not looked up by the name of
             // the plugin: Vito only knows that name once it has started the plugin itself.
             'notices' => view()->file("{$views}/notices.blade.php", ['working' => (bool) ($data['working'] ?? false)])->render(),
@@ -386,7 +345,7 @@ class PageController extends Controller
                 'refresh' => (bool) ($data['working'] ?? false),
                 'title' => match ($view) {
                     'server' => 'SSH access to '.$data['server']->name,
-                    'audit' => 'SSH Access: audit trail',
+                    'audit' => 'SSH Access: history',
                     default => 'SSH Access',
                 },
             ])->render(),

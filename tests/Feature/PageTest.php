@@ -44,7 +44,7 @@ afterEach(function (): void {
     sshaRemoveDirectory($this->remote->root);
 });
 
-test('the page lists keys against servers with every grant as its own entry', function (): void {
+test('the page shows a card per key with the servers and accounts it has access to', function (): void {
     $second = Server::factory()->create(['user_id' => $this->user->id, 'project_id' => $this->server->project_id, 'name' => 'web-two']);
     $alice = $this->manager->addKey($this->user, 'alice', sshaKey('alice', 'alice@laptop'));
     $this->manager->addKey($this->user, 'deploy', sshaKey('deploy'));
@@ -54,11 +54,9 @@ test('the page lists keys against servers with every grant as its own entry', fu
 
     $this->get(Urls::index())
         ->assertOk()
-        ->assertSee('SSH Access')
-        ->assertSeeInOrder(['Keys', 'alice', 'alice@laptop', $alice->fingerprint, 'Access to 3 accounts on 2 servers.', 'Revoke everywhere',
-            'web-one', 'root', 'Active', 'shop', 'Active', 'web-two', 'vito', 'Active', 'deploy', 'No access anywhere.', 'Delete key', 'Servers', 'web-one', 'web-two'])
+        ->assertSeeInOrder(['SSH Access', 'History', 'Add key', 'alice', 'alice@laptop', $alice->fingerprint, 'Take all access away',
+            'web-one', 'root', 'shop', 'web-two', 'vito', 'Give access', 'deploy', 'Delete key', 'No access yet'])
         ->assertSee(Urls::to("keys/{$alice->id}/grants"))
-        ->assertSee('Add a key')
         // The key itself is not printed; its fingerprint tells which it is.
         ->assertDontSee(sshaMaterial('alice'));
 });
@@ -108,13 +106,13 @@ test('the page of a server shows what is in its accounts and never offers anythi
     $this->remote->put($this->server, 'vito', $vitoKey."\n");
     $this->remote->put($this->server, 'shop', 'from="198.51.100.7" '.sshaKey('carol', '<b>carol</b>')."\n");
 
-    $this->get(Urls::index(['server' => $this->server->id]))->assertOk()->assertSee('Not read yet')->assertSee('Inspect now');
+    $this->get(Urls::index(['server' => $this->server->id]))->assertOk()->assertSee('Not checked yet')->assertSee('Check server');
     $this->post(Urls::to("servers/{$this->server->id}/inspect"), ['server' => $this->server->id])->assertRedirect(Urls::index(['server' => $this->server->id]));
 
     $page = $this->get(Urls::index(['server' => $this->server->id]))
         ->assertOk()
         ->assertSee('SSH access to web-one')
-        ->assertSeeInOrder(['root', "Vito's own key", 'never removed', 'No grant', 'alice', 'left behind', 'Take over as a grant', 'Remove from account', 'vito', "Vito's own key", 'shop', 'Unknown', 'carol in vito', 'from=', 'Name it'], false)
+        ->assertSeeInOrder(['<h3>root</h3>', 'alice', 'manages the server with it', '<h3>vito</h3>', 'manages the server with it', '<h3>shop</h3>', 'Unknown key', 'limited by', 'from=', 'carol in vito', 'Name it'], false)
         ->assertSee('&lt;b&gt;carol&lt;/b&gt;', false)
         ->assertDontSee('<b>carol</b>', false)
         ->assertDontSee(sshaMaterial('carol'));
@@ -123,21 +121,20 @@ test('the page of a server shows what is in its accounts and never offers anythi
     $html = (string) $page->getContent();
     $vito = AccessKey::query()->where('name', 'the panel')->firstOrFail();
 
-    expect(substr_count($html, 'Remove from account'))->toBe(1)
-        ->and(substr_count($html, 'Take over as a grant'))->toBe(1)
+    expect(substr_count($html, 'title="Take access away"'))->toBe(1)
         ->and(substr_count($html, '>Name it<'))->toBe(1)
-        ->and($html)->not->toContain('name="key_id" value="'.$vito->id.'"')
+        ->and($html)->not->toContain('name="key_id" value="'.$vito->id.'"')->not->toContain('<option value="'.$vito->id.'"')
         ->and($html)->not->toContain('the panel</');
 
-    // In the table of all servers it is not offered for a grant on this server either.
-    $this->get(Urls::index())->assertOk()->assertSeeInOrder(['the panel', 'Not offered on web-one: there it is the key Vito itself logs in with'], false)
+    // On the page of all keys it is not offered for a grant on this server either.
+    $this->get(Urls::index())->assertOk()->assertSeeInOrder(['the panel', "Vito's own key on web-one"], false)
         ->assertDontSee(Urls::to("keys/{$vito->id}/grants"));
 
     // Asked for all the same, it is refused.
     $this->post(Urls::to("servers/{$this->server->id}/remove"), ['key_id' => $vito->id, 'user' => 'root'])->assertSessionHas('ssh-access.error');
-    $this->post(Urls::to("servers/{$this->server->id}/adopt"), ['key_id' => $vito->id, 'user' => 'root'])->assertSessionHas('ssh-access.error');
+    $this->post(Urls::to("servers/{$this->server->id}/grants"), ['key_id' => $vito->id, 'user' => 'root'])->assertSessionHas('ssh-access.error');
 
-    $this->post(Urls::to("servers/{$this->server->id}/adopt"), ['key_id' => $alice->id, 'user' => 'root'])->assertSessionHas('ssh-access.status');
+    $this->manager->grant($this->user, $alice, $this->server, 'root', adopt: true);
     $this->post(Urls::to("servers/{$this->server->id}/name"), ['user' => 'shop', 'fingerprint' => PublicKey::parse(sshaKey('carol'))->fingerprint(), 'name' => 'carol'])->assertSessionHas('ssh-access.status');
     $this->post(Urls::to("servers/{$this->server->id}/remove"), ['key_id' => AccessKey::query()->where('name', 'carol')->value('id'), 'user' => 'shop'])->assertSessionHas('ssh-access.status');
 
@@ -148,8 +145,8 @@ test('the page of a server shows what is in its accounts and never offers anythi
 
     $this->get(Urls::index(['server' => $this->server->id]))
         ->assertOk()
-        ->assertSeeInOrder(['Granted', 'alice', 'Last operations on this server', 'Remove a key without a grant', 'carol', 'Done', 'The key was taken out of the account.'])
-        ->assertDontSee('Remove from account');
+        ->assertSeeInOrder(['<h3>root</h3>', 'alice', '<h3>shop</h3>', 'No keys'], false)
+        ->assertDontSee('Unknown key');
 });
 
 test('who may only look at a project sees no server here and can change nothing', function (): void {
@@ -162,7 +159,7 @@ test('who may only look at a project sees no server here and can change nothing'
     $member->update(['current_project_id' => $this->server->project_id]);
     $this->actingAs($member);
 
-    $this->get(Urls::index())->assertOk()->assertSee('There is no server whose access you may see')->assertDontSee('web-one')->assertDontSee('Add a key');
+    $this->get(Urls::index())->assertOk()->assertSee('There is no server whose access you may see')->assertDontSee('web-one')->assertDontSee('Add key');
     $this->get(Urls::index(['server' => $this->server->id]))->assertNotFound();
     $this->get(Urls::to('summary'))->assertOk()->assertExactJson(['grants' => 0, 'failed' => 0]);
     $this->post(Urls::to('keys'), ['name' => 'bob', 'public_key' => sshaKey('bob')])->assertForbidden();
@@ -184,7 +181,7 @@ test('grants on servers of projects one is no member of are counted, not shown, 
     $this->manager->grant($stranger, $key, $foreign, 'root');
     $this->manager->grant($this->user, $key, $this->server, 'shop');
 
-    $this->get(Urls::index())->assertOk()->assertDontSee('theirs')->assertSee('1 grant on servers you cannot see here');
+    $this->get(Urls::index())->assertOk()->assertDontSee('theirs')->assertSee('Also has access on servers you cannot see (1).');
     $this->post(Urls::to("keys/{$key->id}/revoke-all"))->assertRedirect()->assertSessionHas('ssh-access.status');
     $this->post(Urls::to("keys/{$key->id}/delete"))->assertSessionHas('ssh-access.error');
     $this->post(Urls::to('grants/'.Grant::query()->where('server_id', $foreign->id)->value('id').'/revoke'))->assertNotFound();
@@ -203,13 +200,13 @@ test('a failed grant is shown with its reason and counted for the navigation, an
     $this->remote->unreachable = true;
     $this->manager->grant($this->user, $key, $this->server, 'shop');
 
-    $this->get(Urls::index())->assertOk()->assertSee('badge bad" title="The key could not be put', false)->assertSee('could not be reached')->assertSee('Try again')->assertDontSee('http-equiv="refresh"', false);
+    $this->get(Urls::index())->assertOk()->assertSee('could not be added')->assertSee('could not be reached')->assertSee('Try again')->assertDontSee('http-equiv="refresh"', false);
     $this->get(Urls::to('summary'))->assertOk()->assertExactJson(['grants' => 1, 'failed' => 1]);
 
     Queue::fake();
     $this->post(Urls::to('grants/'.Grant::query()->value('id').'/retry'))->assertSessionHas('ssh-access.status');
 
-    $this->get(Urls::index())->assertOk()->assertSee('Pending')->assertSee('http-equiv="refresh"', false);
+    $this->get(Urls::index())->assertOk()->assertSee('adding…')->assertSee('http-equiv="refresh"', false);
 });
 
 test('the navigation script is added to the pages of vito, served, and can be switched off', function (): void {

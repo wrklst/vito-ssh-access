@@ -325,7 +325,7 @@ test('a revoke that fails keeps the grant, as removing and with the reason: the 
     expect($operation->refresh()->status)->toBe(Operation::FAILED)
         ->and($grant->status)->toBe(Grant::REMOVING)
         ->and($grant->last_error)->toContain('could not be reached')
-        ->and(Overview::status($grant)['label'])->toBe('Removal failed')
+        ->and(Overview::access($grant, missing: false, busy: false))->toMatchArray(['tone' => 'bad', 'label' => 'could not be removed', 'remove' => true])
         ->and($this->remote->content($this->server, 'shop'))->toContain(sshaMaterial('alice'));
 
     $this->remote->unreachable = false;
