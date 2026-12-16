@@ -158,13 +158,13 @@ class PageController extends Controller
 
     private function giveEverywhere(Request $request, AccessKey $key, bool $default): string
     {
-        $given = $this->everywhere->give($request->user(), $key, $this->servers($request)->filter(fn (Server $server): bool => $this->canManage($request, $server)));
+        $servers = $this->everywhere->give($request->user(), $key, $this->servers($request)->filter(fn (Server $server): bool => $this->canManage($request, $server)));
 
         if ($default) {
             $this->everywhere->makeDefault($request->user(), $key);
         }
 
-        return "\"{$key->name}\" is on its way to {$given} ".Str::plural('account', $given).'.'.($default ? ' New servers and sites get it by themselves.' : '');
+        return "\"{$key->name}\" is given access to all users of {$servers} ".Str::plural('server', $servers).'.'.($default ? ' New servers and sites get it by themselves.' : '');
     }
 
     /**
@@ -285,7 +285,10 @@ class PageController extends Controller
     public function inspect(Request $request, int $server): RedirectResponse
     {
         $server = $this->manageableServer($request, $server);
-        $this->manager->inspect($request->user(), $server);
+        // A server that could not be looked at to give a key access is asked again for the same.
+        $last = Operation::query()->where(['server_id' => $server->id, 'type' => Operation::INSPECT])->latest('id')->first();
+        $key = $last?->key_id !== null && $last->shownStatus() === Operation::FAILED ? AccessKey::query()->find($last->key_id) : null;
+        $this->manager->inspect($request->user(), $server, $key);
 
         return $this->back($request, "Reading the accounts of {$server->name}. This page refreshes until that is done.");
     }

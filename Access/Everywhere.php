@@ -9,6 +9,8 @@ use App\Models\User;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Models\AccessKey;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Models\Event;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Models\Grant;
+use App\Vito\Plugins\Wrklst\VitoSshAccess\Models\Inspection;
+use App\Vito\Plugins\Wrklst\VitoSshAccess\Models\Operation;
 
 /**
  * Gives a key access to every server: to the user Vito works with and to the users of all sites, never to root.
@@ -21,33 +23,58 @@ class Everywhere
     public function __construct(private readonly Manager $manager) {}
 
     /**
-     * The accounts of a server such a key belongs to. The user of a site that is still being installed, or is being
-     * deleted, may not exist on the server and is left out.
+     * The accounts of a server such a key belongs to: the user Vito works with and the users of the sites that are
+     * there. The user of a site that is still being installed, or is being deleted, may not exist on the server.
      *
      * @return list<string>
      */
     public static function accounts(Server $server): array
     {
-        $sites = $server->sites()->get()->filter(fn (Site $site): bool => filled($site->user))->groupBy(fn (Site $site): string => (string) $site->user);
+        $sites = $server->sites()->where('status', SiteStatus::READY)->get()->toBase()->map(fn (Site $site): string => (string) $site->user);
 
-        return array_values(array_filter($server->getSshUsers(), fn (string $user): bool => $user !== 'root'
-            && ($user === $server->getSshUser() || ! $sites->has($user) || $sites[$user]->contains(fn (Site $site): bool => $site->status === SiteStatus::READY))));
+        return array_values($sites->prepend($server->getSshUser())->filter(fn (string $user): bool => $user !== '' && $user !== 'root')->unique()->all());
     }
 
     /**
+     * Give a key access to all the servers. Each is looked at first, so that only accounts are given that are there at
+     * that moment; the rest follows by itself, see follow().
+     *
      * @param  iterable<Server>  $servers  Servers the person may manage.
-     * @return int How many accounts the key is on its way to.
+     * @return int How many servers are being looked at.
      */
     public function give(?User $user, AccessKey $key, iterable $servers): int
     {
-        $given = 0;
+        $asked = 0;
 
         foreach ($servers as $server) {
-            $has = Grant::query()->where(['key_id' => $key->id, 'server_id' => $server->id])->where('status', '!=', Grant::FAILED)->pluck('linux_user')->all();
-
-            foreach (array_diff(self::accounts($server), $has) as $account) {
-                $given += $this->grant($user, $key, $server, $account);
+            if (! VitoKeys::isOwn($server, $key->material)) {
+                $this->manager->inspect($user, $server, $key);
+                $asked++;
             }
+        }
+
+        return $asked;
+    }
+
+    /**
+     * The second half: a server was looked at to give a key access, and now it is known which accounts are there.
+     */
+    public function follow(Operation $operation): int
+    {
+        $key = $operation->type === Operation::INSPECT && $operation->status === Operation::DONE && $operation->key_id !== null ? AccessKey::query()->find($operation->key_id) : null;
+        $server = Server::query()->find($operation->server_id);
+
+        if ($key === null || $server === null) {
+            return 0;
+        }
+
+        $user = $operation->user_id === null ? null : User::query()->find($operation->user_id);
+        $present = array_map(strval(...), array_keys(Inspection::query()->where('server_id', $server->id)->first()->accounts ?? []));
+        $has = Grant::query()->where(['key_id' => $key->id, 'server_id' => $server->id])->where('status', '!=', Grant::FAILED)->pluck('linux_user')->all();
+        $given = 0;
+
+        foreach (array_diff(array_intersect(self::accounts($server), $present), $has) as $account) {
+            $given += $this->grant($user, $key, $server, $account);
         }
 
         return $given;
@@ -82,7 +109,7 @@ class Everywhere
                 continue;
             }
 
-            $removed = Event::query()->where('key_id', $key->id)->whereIn('action', ['revoke.requested', 'remove.requested'])->where('created_at', '>=', $key->default_since)
+            $removed = Event::query()->where('key_id', $key->id)->whereIn('action', ['revoke.requested', 'remove.requested'])->whereNotNull('user_id')->where('created_at', '>=', $key->default_since)
                 ->get()->map(fn (Event $event): string => "{$event->server_id}:{$event->linux_user}")->flip();
             $known = Grant::query()->where('key_id', $key->id)->get()->map(fn (Grant $grant): string => "{$grant->server_id}:{$grant->linux_user}")->flip();
 
@@ -96,6 +123,36 @@ class Everywhere
         }
 
         return $given;
+    }
+
+    /**
+     * End the access to accounts Vito no longer has on a server, such as the user of a site that was deleted. The
+     * server is asked: where the account is gone too there is nothing to take out, and the access leaves the list.
+     */
+    public function forgetGone(): int
+    {
+        $ended = 0;
+
+        foreach (Grant::query()->where('status', '!=', Grant::REMOVING)->with('key', 'server')->get()->groupBy('server_id') as $grants) {
+            $server = $grants->first()->server;
+
+            if ($server === null || ! $server->isReady()) {
+                continue;
+            }
+
+            $accounts = Accounts::of($server);
+
+            foreach ($grants->reject(fn (Grant $grant): bool => in_array($grant->linux_user, $accounts, true)) as $grant) {
+                try {
+                    $this->manager->revoke(null, $grant);
+                    $ended++;
+                } catch (Refused) {
+                    // Being done already.
+                }
+            }
+        }
+
+        return $ended;
     }
 
     private function grant(?User $user, AccessKey $key, Server $server, string $account): int

@@ -2,6 +2,7 @@
 
 namespace App\Vito\Plugins\Wrklst\VitoSshAccess\Jobs;
 
+use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\Everywhere;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Models\Operation;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Remote\Operator;
 use DateTimeInterface;
@@ -60,6 +61,8 @@ class RunOperationJob implements ShouldQueue
         } finally {
             $lock->release();
         }
+
+        app(Everywhere::class)->follow($operation->refresh());
     }
 
     /**

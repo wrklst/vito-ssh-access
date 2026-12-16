@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.1
+
+- Fixed: a user Vito only remembers, left over from a deleted site, was offered and was given default keys, which failed
+  because it no longer exists on the server. Such users are left out everywhere now.
+- An account that does not exist on the server is dropped from the list, whether the key was to be added, taken away or
+  the server was checked. Before, all of that ended in an error that could not be got rid of.
+- "All servers and sites" looks at every server first and then adds the key to the users that are there.
+- Access to a user whose site was deleted in Vito ends by itself within five minutes; failed ones from 0.5.0 go the
+  same way.
+- More than three users of a server are one line on the card of a key ("12 users") that opens.
+
 ## 0.5.0
 
 - **Access to all servers and sites in one click**, under "Give access" and when a key is added: the user Vito works with

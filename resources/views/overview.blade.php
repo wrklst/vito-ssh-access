@@ -163,6 +163,27 @@
                             @foreach ($block['rows'] as $row)
                                 @php $server = $row['server']; @endphp
                                 <li data-key-server="{{ $server->id }}">
+                                    @php
+                                        // More than a few users of one server are one line that opens; what needs a look is said on it.
+                                        $many = count($row['accounts']) > 3;
+                                        $tones = array_count_values(array_column($row['accounts'], 'tone'));
+                                    @endphp
+                                    @if ($many)
+                                        <details class="many">
+                                            <summary class="line">
+                                                <span class="dot {{ $row['tone'] }}"></span>
+                                                <span class="where"><a href="{{ Urls::index(['server' => $server->id] + $plain) }}">{{ $server->name }}</a></span>
+                                                @if ($tones['bad'] ?? 0) <span class="state bad">{{ $tones['bad'] }} failed</span>
+                                                @elseif ($tones['busy'] ?? 0) <span class="state busy">{{ $tones['busy'] }} in progress…</span> @endif
+                                                <span class="muted count">{{ count($row['accounts']) }} users</span>
+                                            </summary>
+                                            <div class="accounts all">
+                                                @foreach ($row['accounts'] as $access)
+                                                    {!! view()->file($account, ['access' => $access, 'label' => $access['user'], 'key' => $key, 'server' => $server, 'manageable' => $row['manageable'], 'back' => $keep])->render() !!}
+                                                @endforeach
+                                            </div>
+                                        </details>
+                                    @else
                                     <div class="line">
                                         <span class="dot {{ $row['tone'] }}"></span>
                                         <span class="where"><a href="{{ Urls::index(['server' => $server->id] + $plain) }}">{{ $server->name }}</a></span>
@@ -172,6 +193,7 @@
                                             @endforeach
                                         </span>
                                     </div>
+                                    @endif
                                     @foreach (array_unique(array_filter(array_column($row['accounts'], 'error'))) as $error)
                                         <p class="why">{{ $error }}</p>
                                     @endforeach
@@ -208,7 +230,7 @@
                             </form>
                             @endif
                             @if ($anywhere)
-                                @php $question = "Give \"{$key->name}\" access to all servers and sites?\n\nIt is added to {$block['without']} more ".Str::plural('account', $block['without']).": the user Vito works with and the users of all sites. Not root."; @endphp
+                                @php $question = "Give \"{$key->name}\" access to all servers and sites?\n\nEvery server is looked at first, then the key is added to the user Vito works with and to the users of all sites that are there. Not to root."; @endphp
                                 <div class="everywhere">
                                     @if ($block['without'] > 0)
                                         <form method="POST" action="{{ Urls::to("keys/{$key->id}/everywhere", $keep) }}" data-confirm="{{ $question }}">@csrf<button class="btn btn-small" type="submit">All servers and sites</button></form>

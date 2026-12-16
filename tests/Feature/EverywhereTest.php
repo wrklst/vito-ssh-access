@@ -2,12 +2,15 @@
 
 use App\Enums\SiteStatus;
 use App\Enums\UserRole;
+use App\Models\IsolatedUser;
 use App\Models\Project;
 use App\Models\Server;
 use App\Models\Site;
 use App\Models\User;
+use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\Accounts;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\Everywhere;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\Manager;
+use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\Refused;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Console\KeepUpCommand;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Database\SchemaManager;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Models\AccessKey;
@@ -54,8 +57,8 @@ afterEach(function (): void {
 });
 
 test('one click gives a key to the user of vito and the users of all sites on every server, not to root', function (): void {
-    $this->get(Urls::index())->assertOk()->assertSee('All servers and sites')->assertSee('It is added to 4 more accounts');
-    $this->post(Urls::to("keys/{$this->laptop->id}/everywhere"))->assertRedirect(Urls::index())->assertSessionHas('ssh-access.status', fn (string $text): bool => str_contains($text, 'to 4 accounts'));
+    $this->get(Urls::index())->assertOk()->assertSee('All servers and sites')->assertSee('Every server is looked at first');
+    $this->post(Urls::to("keys/{$this->laptop->id}/everywhere"))->assertRedirect(Urls::index())->assertSessionHas('ssh-access.status', fn (string $text): bool => str_contains($text, 'all users of 2 servers'));
 
     expect(($this->access)())->toBe(['web-one:shop:active', 'web-one:vito:active', 'web-two:blog:active', 'web-two:vito:active'])
         ->and($this->remote->content($this->server, 'shop'))->toContain(sshaMaterial('laptop'))
@@ -121,7 +124,7 @@ test('a default key only reaches servers the person who made it one may manage n
 });
 
 test('a key can be added with access everywhere at once, and the key vito logs in with is left alone', function (): void {
-    $this->post(Urls::to('keys'), ['name' => 'desktop', 'public_key' => sshaKey('desktop'), 'access' => 'default'])->assertRedirect()->assertSessionHas('ssh-access.status', fn (string $text): bool => str_contains($text, 'to 4 accounts. New servers'));
+    $this->post(Urls::to('keys'), ['name' => 'desktop', 'public_key' => sshaKey('desktop'), 'access' => 'default'])->assertRedirect()->assertSessionHas('ssh-access.status', fn (string $text): bool => str_contains($text, 'all users of 2 servers. New servers'));
     expect(AccessKey::query()->where('name', 'desktop')->sole()->isDefault())->toBeTrue()->and(($this->access)())->toHaveCount(4);
 
     $vito = $this->manager->addKey($this->user, 'the panel', $this->server->sshKey()['public_key']);
@@ -130,8 +133,79 @@ test('a key can be added with access everywhere at once, and the key vito logs i
 
 test('over the api a key gets access to all servers of the project, and the schedule looks for new ones', function (): void {
     Sanctum::actingAs($this->user, ['read', 'write']);
-    $this->postJson("api/projects/{$this->server->project_id}/ssh-access/keys/{$this->laptop->id}/everywhere")->assertStatus(202)->assertExactJson(['accounts' => 4]);
+    $this->postJson("api/projects/{$this->server->project_id}/ssh-access/keys/{$this->laptop->id}/everywhere")->assertStatus(202)->assertExactJson(['servers' => 2]);
     $this->getJson("api/projects/{$this->server->project_id}/ssh-access/keys")->assertOk()->assertJsonPath('keys.0.default', false);
 
     expect(collect(app(Schedule::class)->events())->contains(fn ($event): bool => str_contains((string) $event->command, 'ssh-access:keep-up') && $event->expression === '*/5 * * * *'))->toBeTrue();
+});
+
+test('a user vito only remembers from a deleted site is offered nowhere, and access to it ends by itself', function (): void {
+    $ghost = IsolatedUser::query()->create(['server_id' => $this->server->id, 'username' => 'rehearsal']);
+    $this->remote->gone = ['rehearsal'];
+    expect($this->server->getSshUsers())->toContain('rehearsal')
+        ->and(Accounts::of($this->server))->toBe(['root', 'vito', 'shop'])
+        ->and(fn () => $this->manager->grant($this->user, $this->laptop, $this->server, 'rehearsal'))->toThrow(Refused::class);
+
+    // What an earlier version made of it: an access that could not be added.
+    Grant::query()->create(['key_id' => $this->laptop->id, 'server_id' => $this->server->id, 'linux_user' => 'rehearsal', 'status' => Grant::FAILED, 'last_error' => 'SSH command failed with an error']);
+    $this->post(Urls::to("keys/{$this->laptop->id}/everywhere"), ['default' => 1]);
+    ($this->keepUp)();
+    expect(($this->access)())->toBe(['web-one:shop:active', 'web-one:vito:active', 'web-two:blog:active', 'web-two:vito:active']);
+
+    // A site is deleted later, and its user with it. One of the same name gets the key again.
+    $this->second->sites()->delete();
+    $this->remote->gone = ['rehearsal', 'blog'];
+    $this->travel(5)->seconds();
+    ($this->keepUp)();
+    expect(($this->access)())->toBe(['web-one:shop:active', 'web-one:vito:active', 'web-two:vito:active']);
+
+    $this->remote->gone = [];
+    $ghost->delete();
+    Site::factory()->create(['server_id' => $this->second->id, 'domain' => 'blog.example', 'user' => 'blog', 'status' => SiteStatus::READY]);
+    ($this->keepUp)();
+    expect(($this->access)())->toContain('web-two:blog:active');
+});
+
+test('many users of a server are one line that opens', function (): void {
+    foreach (['one', 'two', 'three'] as $name) {
+        Site::factory()->create(['server_id' => $this->server->id, 'domain' => "{$name}.example", 'user' => $name, 'status' => SiteStatus::READY]);
+    }
+    $this->post(Urls::to("keys/{$this->laptop->id}/everywhere"));
+
+    $html = (string) $this->get(Urls::index())->assertOk()->assertSee('5 users')->assertDontSee(' failed</span>', false)->getContent();
+    expect(substr_count($html, '<details class="many">'))->toBe(1)->and(substr_count($html, 'title="Take access away"'))->toBe(7);
+});
+
+test('an account that is not on the server is dropped, not shown as an error, whatever was asked for', function (): void {
+    // Vito has the site, and its user is gone from the server.
+    $this->remote->gone = ['shop'];
+
+    $this->post(Urls::to("keys/{$this->laptop->id}/grants"), ['target' => "{$this->server->id}:shop"])->assertRedirect();
+    expect(($this->access)())->toBe([]);
+
+    $this->post(Urls::to("keys/{$this->laptop->id}/everywhere"));
+    expect(($this->access)())->toBe(['web-one:vito:active', 'web-two:blog:active', 'web-two:vito:active']);
+
+    // Taking it away.
+    $failed = fn (): Grant => Grant::query()->create(['key_id' => $this->laptop->id, 'server_id' => $this->server->id, 'linux_user' => 'shop', 'status' => Grant::FAILED, 'last_error' => 'SSH command failed with an error']);
+    $this->post(Urls::to("grants/{$failed()->id}/revoke"))->assertRedirect();
+    expect(($this->access)())->toHaveCount(3);
+
+    // Looking at the server.
+    $failed();
+    $this->post(Urls::to("servers/{$this->server->id}/inspect"))->assertRedirect();
+    expect(($this->access)())->toHaveCount(3);
+    $this->get(Urls::index())->assertOk()->assertDontSee('could not be')->assertDontSee('Could not be checked');
+});
+
+test('a server that cannot be reached is no reason to drop anything, and is asked again for the same', function (): void {
+    $this->manager->grant($this->user, $this->laptop, $this->server, 'shop');
+    $this->remote->unreachable = true;
+    $this->post(Urls::to("keys/{$this->laptop->id}/everywhere"));
+    expect(($this->access)())->toBe(['web-one:shop:active']);
+    $this->get(Urls::index())->assertOk()->assertSee('Could not be checked');
+
+    $this->remote->unreachable = false;
+    $this->post(Urls::to("servers/{$this->server->id}/inspect"));
+    expect(($this->access)())->toBe(['web-one:shop:active', 'web-one:vito:active']);
 });

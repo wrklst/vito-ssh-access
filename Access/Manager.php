@@ -226,13 +226,15 @@ class Manager
 
     /**
      * Read the authorized_keys of every account of the server Vito knows. One that is waiting already is enough.
+     *
+     * @param  ?AccessKey  $thenGive  A key that gets access to all accounts that are found, see Everywhere.
      */
-    public function inspect(?User $user, Server $server): Operation
+    public function inspect(?User $user, Server $server, ?AccessKey $thenGive = null): Operation
     {
         $waiting = Operation::query()->where(['server_id' => $server->id, 'type' => Operation::INSPECT, 'status' => Operation::QUEUED])->orderByDesc('id')->get()
-            ->first(fn (Operation $operation): bool => $operation->isOpen());
+            ->first(fn (Operation $operation): bool => $operation->isOpen() && ($thenGive === null || $operation->key_id === $thenGive->id));
 
-        return $waiting ?? $this->queue($server, Operation::INSPECT, $user);
+        return $waiting ?? $this->queue($server, Operation::INSPECT, $user, null, $thenGive);
     }
 
     /**
@@ -333,7 +335,7 @@ class Manager
      */
     private function assertAccount(Server $server, string $linuxUser): void
     {
-        if (preg_match(Scripts::USER_PATTERN, $linuxUser) !== 1 || ! in_array($linuxUser, $server->getSshUsers(), true)) {
+        if (preg_match(Scripts::USER_PATTERN, $linuxUser) !== 1 || ! in_array($linuxUser, Accounts::of($server), true)) {
             throw new Refused("\"{$server->name}\" has no account of that name that Vito knows: root, the SSH user and the users of its sites can be chosen.");
         }
     }

@@ -3,6 +3,7 @@
 namespace App\Vito\Plugins\Wrklst\VitoSshAccess\Support;
 
 use App\Models\Server;
+use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\Accounts;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\Everywhere;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\VitoKeys;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Models\AccessKey;
@@ -38,7 +39,7 @@ class KeyBlocks
         $everywhere = [];
 
         foreach ($servers as $server) {
-            $accounts[$server->id] = $server->getSshUsers();
+            $accounts[$server->id] = Accounts::of($server);
             $own[$server->id] = VitoKeys::own($server);
             $everywhere[$server->id] = Everywhere::accounts($server);
         }

@@ -91,6 +91,15 @@
         .line .where a:hover { text-decoration: underline; }
         .line .where .muted { font-weight: 400; font-size: 13px; }
         .accounts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; max-width: 65%; }
+        .accounts.all { max-width: none; justify-content: flex-start; padding: 0 16px 10px 34px; }
+        .many summary { list-style: none; }
+        .many summary::-webkit-details-marker { display: none; }
+        .many summary:hover { background: var(--row); }
+        .count { font-size: 13px; padding-right: 8px; }
+        .count::after { content: ' ▾'; }
+        .state { font-size: 13px; }
+        .state.bad { color: var(--bad); }
+        .state.busy { color: var(--busy); }
         .account { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 0 9px; border-radius: 6px; background: var(--row); font-size: 13px; overflow-wrap: anywhere; }
         .account:has(form) { padding-right: 2px; }
         .account.bare { background: none; }

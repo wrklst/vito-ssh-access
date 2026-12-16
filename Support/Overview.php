@@ -3,6 +3,7 @@
 namespace App\Vito\Plugins\Wrklst\VitoSshAccess\Support;
 
 use App\Models\Server;
+use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\Accounts;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\VitoKeys;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Models\AccessKey;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Models\Grant;
@@ -125,7 +126,7 @@ class Overview
         $keys = AccessKey::query()->orderBy('name')->get()->reject(fn (AccessKey $key): bool => VitoKeys::isOwn($server, $key->material));
         $cards = [];
 
-        foreach (collect($server->getSshUsers())->merge($found->keys())->merge($grants->keys())->map(strval(...))->unique() as $user) {
+        foreach (collect(Accounts::of($server))->merge($found->keys())->merge($grants->keys())->map(strval(...))->unique() as $user) {
             $account = $found->get($user);
             $lines = collect($account['keys'] ?? []);
             $options = $lines->filter(fn (array $line): bool => $line['key'] !== null)->mapWithKeys(fn (array $line): array => [$line['key']->id => $line['options']]);
@@ -143,7 +144,7 @@ class Overview
                 'access' => $access->all(),
                 'vito' => $lines->contains('kind', self::VITO),
                 'unknown' => $lines->where('kind', self::UNKNOWN)->unique('fingerprint')->values()->all(),
-                'free' => in_array($user, $server->getSshUsers(), true) ? $keys->reject(fn (AccessKey $key): bool => $access->contains(fn (array $row): bool => $row['key']?->id === $key->id))->values()->all() : [],
+                'free' => in_array($user, Accounts::of($server), true) ? $keys->reject(fn (AccessKey $key): bool => $access->contains(fn (array $row): bool => $row['key']?->id === $key->id))->values()->all() : [],
             ];
         }
 

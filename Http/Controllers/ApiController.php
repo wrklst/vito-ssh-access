@@ -5,6 +5,7 @@ namespace App\Vito\Plugins\Wrklst\VitoSshAccess\Http\Controllers;
 use App\Http\Controllers\Controller;
 use App\Models\Project;
 use App\Models\Server;
+use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\Accounts;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\Everywhere;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\Manager;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\Refused;
@@ -86,7 +87,7 @@ class ApiController extends Controller
             'id' => $server->id,
             'name' => $server->name,
             'manageable' => (bool) $request->user()?->can('manage', $server),
-            'users' => $server->getSshUsers(),
+            'users' => Accounts::of($server),
             'inspected_at' => $states[$server->id]['inspected_at']?->toIso8601String(),
             // never, queued, running, inspected or failed
             'inspection' => $states[$server->id]['state'],
@@ -157,7 +158,7 @@ class ApiController extends Controller
         $key = AccessKey::query()->findOrFail($key);
         $servers = $project->servers()->get()->filter(fn (Server $server): bool => (bool) $request->user()?->can('manage', $server));
 
-        return response()->json(['accounts' => $everywhere->give($request->user(), $key, $servers)], 202);
+        return response()->json(['servers' => $everywhere->give($request->user(), $key, $servers)], 202);
     }
 
     /**
@@ -182,7 +183,7 @@ class ApiController extends Controller
 
         return response()->json([
             'server' => $server->id,
-            'users' => $server->getSshUsers(),
+            'users' => Accounts::of($server),
             'grants' => Grant::query()->where('server_id', $server->id)->with('key')->orderBy('linux_user')->get()
                 ->map(fn (Grant $grant): array => $this->grantData($grant, $grant->key))->all(),
             'inspected_at' => Inspection::query()->where('server_id', $server->id)->first()?->inspected_at?->toIso8601String(),

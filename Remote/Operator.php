@@ -4,6 +4,7 @@ namespace App\Vito\Plugins\Wrklst\VitoSshAccess\Remote;
 
 use App\Models\Server;
 use App\Models\User;
+use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\Accounts;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\VitoKeys;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Keys\AuthorizedKeys;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Models\AccessKey;
@@ -96,7 +97,9 @@ class Operator
         $refusal = $this->refusal($server, $key, $grant->linux_user, true);
 
         if ($key === null || $refusal !== null) {
-            $this->failGrant($operation, $grant, $server, $key, (string) $refusal);
+            ! in_array($grant->linux_user, Accounts::of($server), true) && $this->isGone($server, $grant->linux_user)
+                ? $this->dropGrant($operation, $grant, $server, $key)
+                : $this->failGrant($operation, $grant, $server, $key, (string) $refusal);
 
             return;
         }
@@ -104,7 +107,9 @@ class Operator
         [$ok, $words] = $this->execute($server, $grant->linux_user, Scripts::grant($grant->linux_user, $key->publicKey()), 'ssh-access-grant');
 
         if (! $ok) {
-            $this->failGrant($operation, $grant, $server, $key, $words);
+            $this->isGone($server, $grant->linux_user)
+                ? $this->dropGrant($operation, $grant, $server, $key)
+                : $this->failGrant($operation, $grant, $server, $key, $words);
 
             return;
         }
@@ -113,6 +118,26 @@ class Operator
         $grant->update(['status' => Grant::ACTIVE, 'last_error' => null, 'confirmed_at' => now()]);
         Event::record('grant.active', $this->asker($operation), $key, $server, $grant->linux_user, $how);
         $this->finish($operation, true, $how);
+    }
+
+    /**
+     * The account does not exist on the server: there is nothing to give access to, and nothing anybody could do.
+     */
+    private function dropGrant(Operation $operation, Grant $grant, Server $server, ?AccessKey $key): void
+    {
+        $grant->delete();
+        Event::record('grant.dropped', $this->asker($operation), $key, $server, $grant->linux_user, 'The account does not exist on the server.');
+        $this->finish($operation, true, 'The account does not exist on the server. Nothing was done.');
+    }
+
+    /**
+     * Whether the server says that it has no such account. Asked as the user Vito works with, when something failed:
+     * nobody can be asked as an account that does not exist. A server that does not answer leaves it open.
+     */
+    private function isGone(Server $server, string $linuxUser): bool
+    {
+        return preg_match(Scripts::USER_PATTERN, $linuxUser) === 1
+            && $this->execute($server, $server->getSshUser(), Scripts::exists($linuxUser), '') === [true, 'gone'];
     }
 
     private function failGrant(Operation $operation, Grant $grant, Server $server, ?AccessKey $key, string $why): void
@@ -190,24 +215,12 @@ class Operator
             return [false, (string) $refusal];
         }
 
-        // An account Vito no longer lists, such as the user of a deleted site, may be gone from the server, and
-        // its keys with it. Nobody can be asked as an account that does not exist.
-        if (! in_array($linuxUser, $server->getSshUsers(), true)) {
-            [$ok, $words] = $this->execute($server, $server->getSshUser(), Scripts::exists($linuxUser), '');
-
-            if (! $ok) {
-                return [false, $words];
-            }
-
-            if ($words === 'gone') {
-                return [true, 'The account no longer exists on the server, and the key went with it.'];
-            }
-        }
-
         [$ok, $words] = $this->execute($server, $linuxUser, Scripts::revoke($linuxUser, $key->type, $key->material), 'ssh-access-revoke');
 
         if (! $ok) {
-            return [false, $words];
+            return $this->isGone($server, $linuxUser)
+                ? [true, 'The account no longer exists on the server, and the key went with it.']
+                : [false, $words];
         }
 
         return [true, $words === 'absent' ? 'The key was not in the account.' : 'The key was taken out of the account.'];
@@ -218,8 +231,11 @@ class Operator
         $accounts = [];
         $keys = 0;
         $failed = 0;
+        $gone = [];
+        // Every account fails on a server that cannot be reached. It is asked once whether it answers at all.
+        $answers = null;
 
-        foreach ($server->getSshUsers() as $linuxUser) {
+        foreach (Accounts::of($server) as $linuxUser) {
             if (preg_match(Scripts::USER_PATTERN, $linuxUser) !== 1) {
                 continue;
             }
@@ -231,6 +247,14 @@ class Operator
                 // the project can read those logs.
                 $output = $this->runner->run($server, $linuxUser, Scripts::read($linuxUser, $mark), '');
             } catch (Throwable $exception) {
+                $answers ??= $this->execute($server, $server->getSshUser(), Scripts::exists($server->getSshUser()), '')[0];
+
+                if ($answers && $this->isGone($server, $linuxUser)) {
+                    $gone[] = $linuxUser;
+
+                    continue;
+                }
+
                 $accounts[$linuxUser] = ['state' => Inspection::FAILED, 'error' => 'The account could not be asked: '.Str::limit($exception->getMessage(), 200), 'keys' => []];
                 $failed++;
 
@@ -271,6 +295,12 @@ class Operator
 
         Inspection::query()->updateOrCreate(['server_id' => $server->id], ['accounts' => $accounts, 'inspected_at' => now()]);
 
+        // Access to an account that is not there any more is none.
+        foreach (Grant::query()->where('server_id', $server->id)->whereIn('linux_user', $gone)->with('key')->get() as $grant) {
+            $grant->delete();
+            Event::record('grant.dropped', $this->asker($operation), $grant->key, $server, $grant->linux_user, 'The account does not exist on the server.');
+        }
+
         $this->finish($operation, true, "{$keys} ".Str::plural('key', $keys)." in {$count} ".Str::plural('account', $count).($failed > 0 ? ", {$failed} of them could not be read" : '').'.');
     }
 
@@ -282,7 +312,7 @@ class Operator
         return match (true) {
             $key === null => 'The key no longer exists.',
             preg_match(Scripts::USER_PATTERN, $linuxUser) !== 1 => 'Not the name of a Linux user.',
-            $accountHasToBeKnown && ! in_array($linuxUser, $server->getSshUsers(), true) => 'Vito no longer knows an account of that name on the server.',
+            $accountHasToBeKnown && ! in_array($linuxUser, Accounts::of($server), true) => 'Vito no longer knows an account of that name on the server.',
             VitoKeys::isOwn($server, $key->material) => 'This is the key Vito itself logs in to the server with. It is not touched.',
             default => null,
         };

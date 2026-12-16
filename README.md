@@ -21,7 +21,7 @@ and Linux user, and does not use Vito's table for them.
 - **The keys Vito already knows are there by themselves.** Every key of Vito's own SSH Keys page is in the list,
   under Vito's name for it and with its owner, without anybody typing it again; a key added in Vito later follows
   the next time the list is shown. See [Vito's own keys](#vitos-own-keys).
-- **Access everywhere, and default keys.** "All servers and sites" gives a key access to every server in one click: to the
+- **Access everywhere, and default keys.** "All servers and sites" looks at every server and then gives a key access in one click: to the
   user Vito works with and to the users of all sites, never to root. "All servers and sites, also new ones" makes it a
   **default key** as well, for the machines one works from: within five minutes it is added to every server and site
   that is created later. An account it was taken out of does not get it again. It is given on behalf of the person who
