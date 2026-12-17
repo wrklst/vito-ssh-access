@@ -4,6 +4,8 @@ A [VitoDeploy](https://vitodeploy.com) plugin with one place for who may log in 
 are kept centrally, and each key is given access to a Linux user of a server, and has it taken away again, on its
 own.
 
+![SSH Access inside Vito: one card per key with the servers and Linux users it may log in as](docs/screenshot.png)
+
 It is made for the case where different people need different access: one may log in as the user of one site,
 another as root on two servers, a deployment as the SSH user of a third.
 
@@ -264,6 +266,32 @@ account, with `id`, `getent` and `flock` replaced by stand-ins, so the tests see
 `authorized_keys` file. That is not the same as a server: this version has **not been run against a real
 server**, through Vito's SSH connection and `sudo`, or in a browser inside Vito. The layout of the page of all
 servers was looked at and measured in a headless Chrome, as a file, at widths from 320 to 1600 pixels.
+
+<!-- wrklst-plugins:start -->
+## Feedback and contributing
+
+Found a bug, something that reads wrong, or a case the plugin does not know? Please
+[open an issue](https://github.com/wrklst/vito-ssh-access/issues/new). Say which version of the plugin and of Vito you run, and
+what you expected. Ideas and pull requests are just as welcome; for anything larger, an issue first saves both sides
+work. Before a pull request, run `bin/ci`.
+
+Security issues please not in a public issue: write to [tobias@wrklst.art](mailto:tobias@wrklst.art). The same
+address is there for anything else, too.
+
+## More plugins for Vito
+
+Made and used by [WrkLst](https://github.com/wrklst) for their own servers, all open source and installable from
+**Admin → Plugins** in Vito:
+
+| Plugin | What it does |
+| --- | --- |
+| [Dashboard](https://github.com/wrklst/vito-dashboard) | Everything that needs attention on one page: updates, restarts, sites and containers that are down, failed backups, new versions of Vito and its plugins. |
+| [Site Monitor](https://github.com/wrklst/vito-site-monitor) | Checks every site every few minutes, says when one is down and when it is back, and warns before certificates expire. |
+| [Backup Policies](https://github.com/wrklst/vito-backup-policies) | Nightly backups of whole sites, files and databases in one archive, kept as long as you set, with download and restore. |
+| [WordPress Overview](https://github.com/wrklst/vito-wordpress-overview) | All WordPress sites with waiting core, plugin and theme updates, and the updates installed from one place. |
+| [Docker Overview](https://github.com/wrklst/vito-docker-overview) | The Docker containers of all servers by compose project: what runs, what can be updated, restart and update with a safe routine. |
+| **SSH Access** (this one) | Who may log in where: keys of people given access to Linux users of servers, and taken away again, one by one. |
+<!-- wrklst-plugins:end -->
 
 ## License
 
