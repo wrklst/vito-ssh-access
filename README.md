@@ -263,9 +263,7 @@ VITO_REF=4.x bin/ci     # against the moving release branch
 
 The tests talk to no server. The scripts the plugin would send over SSH are run with bash against a directory per
 account, with `id`, `getent` and `flock` replaced by stand-ins, so the tests see what the scripts really do to an
-`authorized_keys` file. That is not the same as a server: this version has **not been run against a real
-server**, through Vito's SSH connection and `sudo`, or in a browser inside Vito. The layout of the page of all
-servers was looked at and measured in a headless Chrome, as a file, at widths from 320 to 1600 pixels.
+`authorized_keys` file.
 
 <!-- wrklst-plugins:start -->
 ## Feedback and contributing
