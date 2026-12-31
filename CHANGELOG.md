@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.2
+
+- Vito 4.4: the entries "SSH Access" in the main navigation and in the menu of a server are Vito's own navigation
+  entries; the plugin no longer builds them from Vito's markup. They keep the key icon and the number and still open
+  the page inside Vito's layout. Up to Vito 4.3 nothing changes.
+- Tested against Vito 4.3.0, 4.4.0 and the 4.x branch.
+
 ## 0.5.1
 
 - Fixed: a user Vito only remembers, left over from a deleted site, was offered and was given default keys, which failed

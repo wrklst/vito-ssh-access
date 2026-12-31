@@ -18,6 +18,9 @@ use Illuminate\Support\Facades\Route;
 
 class Plugin extends AbstractPlugin
 {
+    /** Vito from 4.4 on. */
+    private const string NAVIGATION_ITEM = 'App\\Plugins\\RegisterNavigationItem';
+
     public const string VIEW_NAMESPACE = 'ssh-access';
 
     public const string FEATURE = 'ssh-access';
@@ -35,6 +38,7 @@ class Plugin extends AbstractPlugin
         RegisterCommand::make(KeepUpCommand::class)->register();
 
         $this->registerRoutes();
+        $this->registerNavigation();
         $this->registerFeatures();
         $this->registerSchedule();
     }
@@ -52,6 +56,36 @@ class Plugin extends AbstractPlugin
     public function uninstall(): void
     {
         app(SchemaManager::class)->uninstall();
+    }
+
+    /**
+     * Whether Vito lists plugin entries in its own navigation (from 4.4 on). Up to 4.3 the navigation script adds the
+     * entries itself.
+     */
+    public static function hasNativeNavigation(): bool
+    {
+        return class_exists(self::NAVIGATION_ITEM);
+    }
+
+    /**
+     * The entries "SSH Access" in Vito's main navigation (after "Sites") and in the menu of a server (after "SSH Keys"). They lead to the plugin's own page; the navigation script adds the plugin's icon and the number and opens the page inside Vito's layout instead.
+     */
+    private function registerNavigation(): void
+    {
+        if (! self::hasNativeNavigation() || ! config('ssh-access.vito_navigation', true)) {
+            return;
+        }
+
+        $item = self::NAVIGATION_ITEM;
+        // Vito starts its plugins anew with an empty list, but a plugin that is started twice must not fail.
+        $registered = $item::get();
+
+        if (! array_key_exists('ssh-access', $registered)) {
+            $item::make('ssh-access')->label('SSH Access')->url('/'.Urls::PREFIX)->icon('key-round')->order(180)->register();
+        }
+        if (! array_key_exists('ssh-access-server', $registered)) {
+            $item::make('ssh-access-server')->label('SSH Access')->url('/'.Urls::PREFIX.'?server={server}')->icon('key-round')->order(455)->server()->register();
+        }
     }
 
     private function registerRoutes(): void

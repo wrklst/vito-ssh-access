@@ -108,9 +108,10 @@ there; after that it is a key like the others and can be taken away.
 
 Every action on the page is a plain form and works without the page's script.
 
-Vito has no hook for plugins to add navigation. The entries are put in place by a small script that the plugin adds
-to Vito's pages; the page then opens in a frame inside Vito's layout. Set `ssh-access.vito_navigation` to `false`
-to keep Vito's pages untouched.
+From Vito 4.4 on, both entries are Vito's own: the plugin registers them, leading to `/ssh-access` and
+`/ssh-access?server=<id>`. A small script that the plugin adds to Vito's pages gives them the key icon and the number,
+and the page then opens in a frame inside Vito's layout. Up to Vito 4.3, which has no place for plugins in the
+navigation, the script puts the entries in place itself. Set `ssh-access.vito_navigation` to `false` for neither.
 
 ## Who can do what
 
@@ -256,7 +257,7 @@ The work on the servers runs in Vito's `ssh` queue, like Vito's own.
 - The grants of a server that is deleted in Vito are dropped; neither History nor the API says so.
 - The audit trail has no export and is never shortened, but the page and the API only show its newest 300 entries
   (`ssh-access.audit_entries`).
-- Tested against Vito 4.3.0 and the 4.x branch. The plugin uses Vito's SSH connection and its list of accounts,
+- Tested against Vito 4.3.0, 4.4.0 and the 4.x branch. The plugin uses Vito's SSH connection and its list of accounts,
   which are not a public interface.
 
 ## Development
@@ -266,7 +267,7 @@ installs the plugin into it and runs what the GitHub workflow runs: code style, 
 check with cached routes and configuration, as Vito runs in production.
 
 ```sh
-bin/ci                  # against Vito 4.3.0
+bin/ci                  # against Vito 4.4.0
 VITO_REF=4.x bin/ci     # against the moving release branch
 ```
 

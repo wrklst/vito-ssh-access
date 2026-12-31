@@ -5,6 +5,7 @@ use App\Models\Project;
 use App\Models\Server;
 use App\Models\SshKey;
 use App\Models\User;
+use App\Plugins\RegisterNavigationItem;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Access\Manager;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Database\SchemaManager;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Http\Middleware\InjectNavigation;
@@ -224,6 +225,33 @@ test('the navigation script is added to the pages of vito, served, and can be sw
     config(['ssh-access.vito_navigation' => false]);
     expect((string) $this->get('/servers')->getContent())->not->toContain(InjectNavigation::MARKER)
         ->and(Urls::inVito($this->server->id))->toBe(Urls::index(['server' => $this->server->id]));
+});
+
+test('from vito 4.4 on the entries are in vito\'s own navigation, and the script only adds to them', function (): void {
+    $page = $this->get('/servers')->assertOk()->assertSee('data-page="/'.Urls::PREFIX.'"', false);
+
+    if (! Plugin::hasNativeNavigation()) {
+        $page->assertDontSee('data-native', false);
+
+        return;
+    }
+
+    $page->assertSee('data-native', false);
+    $items = RegisterNavigationItem::get();
+    expect($items['ssh-access'])->toMatchArray(['label' => 'SSH Access', 'url' => '/'.Urls::PREFIX, 'icon' => 'key-round', 'order' => 180, 'location' => 'main'])
+        ->and($items['ssh-access-server'])->toMatchArray(['label' => 'SSH Access', 'url' => '/'.Urls::PREFIX.'?server={server}', 'icon' => 'key-round', 'order' => 455, 'location' => 'server']);
+
+    // The address of the server's entry opens the page of that server.
+    $this->get(str_replace('{server}', (string) $this->server->id, $items['ssh-access-server']['url']))->assertOk()->assertSee('web-one');
+
+    // Started again, it neither fails nor adds more entries.
+    (new Plugin)->boot();
+    expect(array_keys(RegisterNavigationItem::get()))->toBe(['ssh-access', 'ssh-access-server']);
+
+    // Switched off, there are none.
+    config([RegisterNavigationItem::CONFIG_KEY => [], 'ssh-access.vito_navigation' => false]);
+    (new Plugin)->boot();
+    expect(RegisterNavigationItem::get())->toBe([]);
 });
 
 test('the feature of a server opens the page, and the plugin can start twice', function (): void {
