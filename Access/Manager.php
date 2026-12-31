@@ -263,6 +263,31 @@ class Manager
     }
 
     /**
+     * Have the servers looked at again whose look is from before Vito changed its own keys for them, such as after
+     * the key rotation of Vito 4.4: the look would show Vito's former key as one without a name. A server that was
+     * looked at, or asked to be, in the last six hours waits, so one that cannot be reached is not asked again every
+     * few minutes. Nobody's name is on it; it is the plugin's own doing.
+     *
+     * @return int How many inspections were queued.
+     */
+    public function inspectWhereVitoKeysChanged(): int
+    {
+        $inspections = Inspection::query()->whereNotNull('inspected_at')->get()->keyBy('server_id');
+        $recent = Operation::query()->whereIn('server_id', $inspections->keys()->all())->where('type', Operation::INSPECT)
+            ->where('created_at', '>=', now()->subHours(6))->distinct()->pluck('server_id')->flip();
+        $queued = 0;
+
+        foreach (Server::query()->whereIn('id', $inspections->keys()->all())->get() as $server) {
+            if (! $recent->has($server->id) && $inspections[$server->id]->vitoKeysChanged($server)) {
+                $this->queue($server, Operation::INSPECT, null);
+                $queued++;
+            }
+        }
+
+        return $queued;
+    }
+
+    /**
      * Take every key over as a grant that the last inspection found in an account of the server without one.
      * Each is an operation of its own: the server confirms each key before its grant is active.
      *

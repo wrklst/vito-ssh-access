@@ -41,6 +41,19 @@ class VitoKeys
         return array_values(array_unique(array_filter(array_map(self::material(...), $lines))));
     }
 
+    /**
+     * What Vito's own keys for the server are, in short. A look at the server keeps it: when Vito changes its keys
+     * (from 4.4 on it rotates them), what the look found is judged by keys that are no longer the ones, and the
+     * server is looked at again.
+     */
+    public static function signature(Server $server): string
+    {
+        $own = self::own($server);
+        sort($own);
+
+        return sha1(implode("\n", $own));
+    }
+
     public static function isOwn(Server $server, string $material): bool
     {
         return in_array($material, self::own($server), true);

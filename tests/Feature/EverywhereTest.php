@@ -15,8 +15,11 @@ use App\Vito\Plugins\Wrklst\VitoSshAccess\Console\KeepUpCommand;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Database\SchemaManager;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Models\AccessKey;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Models\Grant;
+use App\Vito\Plugins\Wrklst\VitoSshAccess\Models\Inspection;
+use App\Vito\Plugins\Wrklst\VitoSshAccess\Models\Operation;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Plugin;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Remote\Runner;
+use App\Vito\Plugins\Wrklst\VitoSshAccess\Support\Overview;
 use App\Vito\Plugins\Wrklst\VitoSshAccess\Urls;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Console\Kernel;
@@ -208,4 +211,51 @@ test('a server that cannot be reached is no reason to drop anything, and is aske
     $this->remote->unreachable = false;
     $this->post(Urls::to("servers/{$this->server->id}/inspect"));
     expect(($this->access)())->toBe(['web-one:shop:active', 'web-one:vito:active']);
+});
+
+test('when vito changes its own key for a server, the server is looked at again and the former key is not shown as unknown', function (): void {
+    $this->server->update(['public_key' => sshaKey('vito-before', 'vito-server')]);
+    $this->remote->put($this->server, 'root', sshaKey('vito-before', 'vito-server')."\n");
+    $this->manager->inspect(null, $this->server);
+    $unknown = fn (): array => collect(Overview::inspection($this->server->refresh(), Inspection::query()->where('server_id', $this->server->id)->firstOrFail()))
+        ->flatMap(fn (array $account): array => $account['keys'])->where('kind', Overview::UNKNOWN)->values()->all();
+
+    expect($unknown())->toBe([])
+        ->and(Overview::inspectionIsStale($this->server, Inspection::query()->where('server_id', $this->server->id)->first()))->toBeFalse();
+
+    // Nothing changed: keeping up asks no server again.
+    $inspections = fn (): int => Operation::query()->where(['server_id' => $this->server->id, 'type' => Operation::INSPECT])->count();
+    $before = $inspections();
+    ($this->keepUp)();
+    expect($inspections())->toBe($before);
+
+    // Vito rotates its key: the server holds the new one, the look still shows the former one, which is no longer Vito's.
+    $this->server->update(['public_key' => sshaKey('vito-after', 'vito-server')]);
+    $this->remote->put($this->server, 'root', sshaKey('vito-after', 'vito-server')."\n");
+    expect($unknown())->toHaveCount(1)
+        ->and(Overview::inspectionIsStale($this->server, Inspection::query()->where('server_id', $this->server->id)->first()))->toBeTrue();
+
+    // Six hours after the last look, keeping up looks again, and the former key is gone from the page.
+    $this->travel(7)->hours();
+    ($this->keepUp)();
+    expect($inspections())->toBe($before + 1)
+        ->and($unknown())->toBe([])
+        ->and(Overview::inspectionIsStale($this->server, Inspection::query()->where('server_id', $this->server->id)->first()))->toBeFalse();
+});
+
+test('a server whose vito key changed is looked at again at most every six hours, also when it cannot be reached', function (): void {
+    $this->manager->inspect(null, $this->server);
+    $this->server->update(['public_key' => sshaKey('vito-after', 'vito-server')]);
+    $this->remote->unreachable = true;
+    $inspections = fn (): int => Operation::query()->where(['server_id' => $this->server->id, 'type' => Operation::INSPECT])->count();
+    $before = $inspections();
+
+    // Just looked at: it waits.
+    ($this->keepUp)();
+    expect($inspections())->toBe($before);
+
+    $this->travel(7)->hours();
+    ($this->keepUp)();
+    ($this->keepUp)();
+    expect($inspections())->toBe($before + 1);
 });

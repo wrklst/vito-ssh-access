@@ -30,7 +30,8 @@ and Linux user, and does not use Vito's table for them.
   that is created later. An account somebody took it out of does not get it again. It is given on behalf of the person
   who made it a default key and only reaches servers that person may manage. Several keys can be default keys.
 - **What is already on the servers shows by itself.** A server that was never inspected is inspected once when the
-  page of all keys is opened, in the queue, and "Check servers" reads them all again. A key with a name here that is
+  page of all keys is opened, in the queue, and "Check servers" reads them all again. When Vito changes the key it logs
+  in with (Vito 4.4 rotates them), the server is read again by itself within five minutes. A key with a name here that is
   found in an account is shown as the access it is, whoever put it there, and is taken away with the same click.
 - **Grants.** A grant lets one key log in as one Linux user of one server: root, the SSH user of the server, or the
   user of a site or an application. Only accounts Vito knows for that server can be chosen. A grant is *pending* until
@@ -245,8 +246,9 @@ The work on the servers runs in Vito's `ssh` queue, like Vito's own.
   options, the inspection shows them and a grant that takes the key over leaves the line as it is.
 - A person is one key. Somebody with two keys is two entries, "alice laptop" and "alice desktop". A key cannot be
   renamed; delete it and add it again while it has no grants.
-- Nothing expires by itself, and after the first inspection nothing is inspected on a schedule: what somebody
-  changes on a server by hand is seen at the next "Check servers" or "Check server".
+- Nothing expires by itself, and after the first inspection a server is only inspected again by itself when Vito
+  changed its own key for it (at most every six hours): what somebody changes on a server by hand is seen at the next
+  "Check servers" or "Check server".
 - A first inspection that failed is not repeated by itself; the page says so with the reason, and "Check
   servers" tries again.
 - Vito's own "SSH Keys" page keeps working beside the plugin and knows nothing of it. What is deployed there shows

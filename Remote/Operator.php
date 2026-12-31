@@ -293,7 +293,7 @@ class Operator
             return;
         }
 
-        Inspection::query()->updateOrCreate(['server_id' => $server->id], ['accounts' => $accounts, 'inspected_at' => now()]);
+        Inspection::query()->updateOrCreate(['server_id' => $server->id], ['accounts' => $accounts, 'inspected_at' => now(), 'vito_keys' => VitoKeys::signature($server)]);
 
         // Access to an account that is not there any more is none.
         foreach (Grant::query()->where('server_id', $server->id)->whereIn('linux_user', $gone)->with('key')->get() as $grant) {

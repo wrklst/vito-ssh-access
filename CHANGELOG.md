@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.3
+
+- When Vito changes its own key for a server (Vito 4.4 rotates them), the server is looked at again by itself, within
+  five minutes and at most every six hours. Until then the page counts the last look as out of date. Before, the last
+  look showed Vito's former key as "1 key without a name" until somebody checked the server again.
+
 ## 0.5.2
 
 - Vito 4.4: the entries "SSH Access" in the main navigation and in the menu of a server are Vito's own navigation

@@ -135,6 +135,13 @@ class SchemaManager
             });
         }
 
+        if (! Schema::hasColumn(self::INSPECTIONS, 'vito_keys')) {
+            Schema::table(self::INSPECTIONS, function (Blueprint $table): void {
+                // What Vito's own keys for the server were at the look; when they change, the server is looked at again.
+                $table->string('vito_keys', 40)->nullable();
+            });
+        }
+
         self::$ready = true;
     }
 

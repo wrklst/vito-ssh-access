@@ -354,10 +354,15 @@ class Overview
     }
 
     /**
-     * Whether something was done on the server since it was last looked at, so that the look may be out of date.
+     * Whether something was done on the server since it was last looked at, so that the look may be out of date: an
+     * access given or ended by the plugin, or Vito's own keys changed.
      */
     public static function inspectionIsStale(Server $server, ?Inspection $inspection): bool
     {
+        if ($inspection !== null && $inspection->inspected_at !== null && $inspection->vitoKeysChanged($server)) {
+            return true;
+        }
+
         // Times are kept to the second. Within the same second the look counts as out of date: a warning too many
         // does less harm than one too few.
         return $inspection !== null && $inspection->inspected_at !== null && Operation::query()->where('server_id', $server->id)
